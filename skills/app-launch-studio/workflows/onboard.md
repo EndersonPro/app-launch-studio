@@ -76,6 +76,15 @@ demo:
     notes: Fixtures from tool/demo, clock fixed at 2026-03-14 10:00, canned AI drafts.
 ```
 
+- **Reset to a settled snapshot, not a fresh seed.** A backend with async triggers (Cloud
+  Functions, queues) keeps working long after a seed script returns: hundreds of triggers
+  can take many minutes to drain. Reseeding running emulators before each take races them
+  (a trigger whose data was just cleared can crash and leave a lock), and the screens can
+  change while the queue drains. Seed once, wait until nothing runs, export
+  (`firebase emulators:export`), and have the reset restart the emulators from that export
+  (`--import`): the same data and ids on every take, with nothing queued. Dates in the
+  export are fixed, so labels like "Today" move with the calendar; export again for a new
+  production. Confirm the export with `capture.ts --repeat`.
 - `capture.ts --build` runs `demo.mode.build` and installs what it writes at
   `demo.ios.appPath`. Building is never implicit.
 - **Prove it:** `capture.ts --repeat` records each scenario a second time into

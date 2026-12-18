@@ -99,7 +99,8 @@ export function compareTakes(a: Take, b: Take, frames: { start: number | null; e
   if (frames.start !== null && frames.start < FRAME_MIN) reasons.push(`the first frame differs (similarity ${frames.start}): the reset does not land on the same screen or data`);
   if (frames.end !== null && frames.end < FRAME_MIN) reasons.push(`the last frame differs (similarity ${frames.end}): data, dates or content are not fixed`);
 
-  return { stable: reasons.length === 0, reasons, start: frames.start, end: frames.end, active: [a.activeSeconds, b.activeSeconds], steps };
+  const active = (x: number | null) => (x === null ? null : round(x));
+  return { stable: reasons.length === 0, reasons, start: frames.start, end: frames.end, active: [active(a.activeSeconds), active(b.activeSeconds)], steps };
 }
 
 /** "SSIM Y:0.99 U:… All:0.987654 (19.1)" → 0.988 (ffmpeg's ssim filter summary). */

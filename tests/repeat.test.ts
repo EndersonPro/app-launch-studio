@@ -29,6 +29,8 @@ describe("repeat check", () => {
     const report = compareTakes({ events: take([0.4, 3, 1]), activeSeconds: 6 }, { events: take([0.7, 3.4, 1.1]), activeSeconds: 6.6 }, same);
     expect(report).toMatchObject({ stable: true, reasons: [], active: [6, 6.6] });
     expect(report.steps[1]?.seconds).toEqual([3, 3.4]);
+    // Float noise from subtracting change times never reaches the report.
+    expect(compareTakes({ events: [], activeSeconds: 2.1019999999999985 }, { events: [], activeSeconds: 2.083 }, same).active).toEqual([2.102, 2.083]);
   });
 
   test("a live wait is named with its step", () => {
