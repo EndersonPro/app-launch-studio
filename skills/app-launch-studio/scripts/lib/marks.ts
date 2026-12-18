@@ -325,7 +325,8 @@ function round(n: number): number {
 
 /**
  * The concept with every mark replaced by capture seconds, from the captures' marks. Errors
- * name the beat or cue: an unknown mark, or zooms that end up out of order once resolved.
+ * name the beat or cue: an unknown mark, or zooms out of order once resolved. A mark-based zoom
+ * that a faster take overlaps with the next one ends where the next one starts.
  */
 export function resolveMoments<C extends ConceptLike>(concept: C, marksOf: (scenario: string) => Record<string, Mark> | undefined): { concept: C; errors: string[] } {
   const errors: string[] = [];
@@ -343,13 +344,20 @@ export function resolveMoments<C extends ConceptLike>(concept: C, marksOf: (scen
   for (const b of out.style.beats) {
     if (!b.scenario || !b.zooms) continue;
     const scenario = b.scenario;
+    const written = b.zooms.map((z) => ({ at: z.at, until: z.until }));
     b.zooms.forEach((z, k) => {
       z.at = resolve(z.at, scenario, `beat ${b.id} zoom ${k + 1} at`);
       z.until = resolve(z.until, scenario, `beat ${b.id} zoom ${k + 1} until`);
       if (failed) return; // order means nothing next to an unknown mark
       if ((z.until as number) <= (z.at as number)) errors.push(`beat ${b.id} zoom ${k + 1}: until (${z.until}s) is not after at (${z.at}s) in this capture`);
       const prev = b.zooms?.[k - 1];
-      if (prev && (z.at as number) < (prev.until as number)) errors.push(`beat ${b.id} zoom ${k + 1}: starts at ${z.at}s, before zoom ${k} ends (${prev.until}s)`);
+      if (!prev || (z.at as number) >= (prev.until as number)) return;
+      // Marks move with the recording: a faster take can bring the next moment in before the
+      // previous zoom's mark-based end. The next zoom's start wins. Plain seconds that overlap
+      // are the author's mistake and stay an error.
+      const fromMarks = markName(written[k - 1]?.until ?? 0) !== null || markName(written[k]?.at ?? 0) !== null;
+      if (fromMarks && (z.at as number) > (prev.at as number)) prev.until = z.at;
+      else errors.push(`beat ${b.id} zoom ${k + 1}: starts at ${z.at}s, before zoom ${k} ends (${prev.until}s)`);
     });
   }
   (out.audio?.sfx ?? []).forEach((cue, k) => {

@@ -163,6 +163,22 @@ describe("marks and taps", () => {
     expect(resolveMoment("constructor", marks)).toContain('no mark "constructor"');
   });
 
+  test("a faster take trims a mark-based zoom to the next one's start; written seconds still error", () => {
+    const marks = { seal: { t: 20, how: "matched" as const, step: 3 }, toast: { t: 20.5, how: "estimated" as const, step: 4 } };
+    type Zoom = { at: number | string; until: number | string };
+    const zooms = (...z: Zoom[]) => ({ style: { beats: [{ id: "demo", scenario: "cap", zooms: z }] } });
+    const r = resolveMoments(zooms({ at: 18, until: "seal+0.8" }, { at: "toast-0.1", until: "toast+2" }), () => marks);
+    expect(r.errors).toEqual([]);
+    expect(r.concept.style.beats[0]?.zooms).toEqual([{ at: 18, until: 20.4 }, { at: 20.4, until: 22.5 }]);
+    const fixed = resolveMoments(zooms({ at: 10, until: 15 }, { at: 14, until: 16 }), () => marks);
+    expect(fixed.errors.join()).toContain("before zoom 1 ends");
+    const swallowed = resolveMoments(zooms({ at: "toast", until: 25 }, { at: "seal", until: 22 }), () => marks);
+    expect(swallowed.errors.join()).toContain("before zoom 1 ends"); // the next zoom starts before this one does
+    const oneSided = resolveMoments(zooms({ at: 18, until: 21 }, { at: "toast", until: "toast+1" }, { at: 21.5, until: 23 }), () => marks);
+    expect(oneSided.errors).toEqual([]); // only the next zoom's start is a mark
+    expect(oneSided.concept.style.beats[0]?.zooms).toEqual([{ at: 18, until: 20.5 }, { at: 20.5, until: 21.5 }, { at: 21.5, until: 23 }]);
+  });
+
   test("agent-device's tap report gives the point", () => {
     expect(tapPoint('Tapped @e12 (201, 310)\n')).toEqual({ x: 201, y: 310 });
     expect(tapPoint('Tapped @e7 "Añadir (2, 3)" (40.5, 700)')).toEqual({ x: 40.5, y: 700 });

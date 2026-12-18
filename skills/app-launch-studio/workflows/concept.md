@@ -86,6 +86,8 @@ concepts:
           zooms:                   # marks of the scene (app.yaml), or capture seconds
             - { at: escribe-0.5, until: envia, scale: 2, y: 0.55 }   # the text field while typing
             - { at: borrador, until: borrador+1.8, scale: 1.5, y: 0.3 }  # the result
+            # Zooms keep their order. When a faster take brings a mark-based zoom in before
+            # the previous one ends, the previous one ends there; overlapping plain seconds is an error.
 
         - { id: cta, kind: cta, seconds: 3 }
     copy:                          # not hashed: edit freely, no new approval, no recapture
