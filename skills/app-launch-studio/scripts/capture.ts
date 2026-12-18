@@ -221,11 +221,12 @@ async function readManifest(dir: string): Promise<CaptureManifest | null> {
 }
 
 /** Runs a configured command with its env references filled in. */
-async function runCommand(spec: CommandSpec) {
+async function runCommand(spec: CommandSpec, udid?: string) {
   const { env, missing, refused } = expandEnv(spec.env);
   if (refused.length > 0) throw new Error(`refused paid-provider keys: ${refused.join(", ")}`);
   if (missing.length > 0) throw new Error(`missing environment variables: ${missing.join(", ")} (set them before capturing)`);
-  return run(spec.command, { cwd: spec.cwd, timeoutMs: spec.timeoutSeconds * 1000, env });
+  // Like scene steps, commands that drive the simulator learn which one it is.
+  return run(spec.command, { cwd: spec.cwd, timeoutMs: spec.timeoutSeconds * 1000, env: udid ? { ...env, SIMULATOR_UDID: udid } : env });
 }
 
 function describeFailure(label: string, r: Awaited<ReturnType<typeof run>>, env: Record<string, string> = {}): string {
@@ -301,7 +302,7 @@ async function captureCommand(
 
   if (ctx.config.demo.reset) {
     mark("reset.start");
-    const r = await runCommand(ctx.config.demo.reset);
+    const r = await runCommand(ctx.config.demo.reset, ctx.device.udid);
     mark("reset.end", `exit ${r.code}`);
     if (r.code !== 0) return { manifest: { ...base, status: "failed", error: describeFailure("reset", r, expandEnv(ctx.config.demo.reset.env).env) }, events };
   }
@@ -332,7 +333,7 @@ async function captureCommand(
       result = await runScene(scenario.scene, { udid: ctx.device.udid, agentDevice: ctx.config.capture.agentDevice, env: envCheck.env, mark });
     } else {
       mark("command.start", (spec as CommandSpec).command.join(" "));
-      result = await runCommand(spec as CommandSpec);
+      result = await runCommand(spec as CommandSpec, ctx.device.udid);
     }
     mark("command.end", `exit ${result.code}${result.timedOut ? " (timed out)" : ""}`);
     // A scene's stdout is its own step log; its stderr already names the failing step.
@@ -497,7 +498,7 @@ export async function capture(
       if (install && config.demo.ios.appPath) await recorder.install?.(config.demo.ios.appPath);
       if (config.demo.ios.appearance) await recorder.setAppearance?.(config.demo.ios.appearance);
       if (config.demo.setup) {
-        const r = await runCommand(config.demo.setup);
+        const r = await runCommand(config.demo.setup, device.udid);
         if (r.code !== 0) return { ok: false, results, error: describeFailure("setup", r, expandEnv(config.demo.setup.env).env) };
       }
       // After setup, which may set the language; reset and scenarios must not change it.

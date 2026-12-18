@@ -77,6 +77,13 @@ describe.skipIf(!hasFfmpeg)("capture with a fake simctl recorder", () => {
     expect((await run(["pgrep", "-f", marker])).stdout.trim()).toBe("");
   });
 
+  test("reset and the scenario command learn the simulator's UDID", async () => {
+    const { configPath, root } = project(quick("echo $SIMULATOR_UDID > scenario.txt"), '  reset: { command: [sh, -c, "echo $SIMULATOR_UDID > reset.txt"] }\n');
+    expect((await capture({ configPath }, deps())).ok).toBe(true);
+    expect(readFileSync(join(root, "reset.txt"), "utf8").trim()).toBe("FAKE-UDID");
+    expect(readFileSync(join(root, "scenario.txt"), "utf8").trim()).toBe("FAKE-UDID");
+  });
+
   test("reuses a capture whose inputs did not change, and --force records again", async () => {
     const { configPath } = project(quick("true"));
     expect((await capture({ configPath }, deps())).results[0]?.status).toBe("ok");

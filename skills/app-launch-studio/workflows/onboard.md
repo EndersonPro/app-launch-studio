@@ -175,6 +175,9 @@ demo:
   guess.
 - Secrets go in as `${NAME}` references. Maestro passes `MAESTRO_*` environment variables to
   flows, so set `MAESTRO_SEED_PASSWORD: "${YOUR_VAR}"` in `env`.
+- `setup`, `reset` and `runner: command` scenarios get `SIMULATOR_UDID` in their environment,
+  so a script drives the simulator capture chose without naming it. It is an environment
+  variable only: argv runs without a shell, so read it from a script (or `sh -c`).
 - Long-running services (local emulators, mock servers) are the developer's to start. Put a
   `ready` check in `app.yaml` that exits 0 when they are up.
 - Validate the file, then run the reset and each scenario once to prove they work:
