@@ -1,0 +1,753 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:app-launch-studio:app-config:1",
+  "title": "App Launch Studio app.yaml",
+  "description": "App Launch Studio per-app configuration (.app-launch/app.yaml).",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "description": "Config format version.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1
+    },
+    "app": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "Name as users see it on the device.",
+          "type": "string",
+          "minLength": 1
+        },
+        "root": {
+          "description": "App repository root, relative to app.yaml's folder.",
+          "type": "string",
+          "minLength": 1,
+          "default": ".."
+        },
+        "framework": {
+          "description": "Detected at onboard; informational only.",
+          "type": "string",
+          "enum": [
+            "flutter",
+            "expo",
+            "react-native",
+            "ios-native",
+            "unknown"
+          ],
+          "default": "unknown"
+        },
+        "icon": {
+          "description": "App icon (PNG), shown on the closing card. Relative to app.yaml's folder.",
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    },
+    "product": {
+      "type": "object",
+      "properties": {
+        "language": {
+          "description": "Language of the commercial copy (BCP 47, e.g. es, es-CO, es-419).",
+          "type": "string",
+          "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$",
+          "default": "en"
+        },
+        "productDoc": {
+          "type": "string",
+          "minLength": 1,
+          "default": "PRODUCT.md"
+        },
+        "designDoc": {
+          "type": "string",
+          "minLength": 1,
+          "default": "DESIGN.md"
+        }
+      },
+      "additionalProperties": false
+    },
+    "demo": {
+      "type": "object",
+      "properties": {
+        "ios": {
+          "type": "object",
+          "properties": {
+            "bundleId": {
+              "description": "iOS bundle id (can differ from the Android id).",
+              "type": "string",
+              "pattern": "^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$"
+            },
+            "device": {
+              "description": "Simulator name or UDID. Default: the booted simulator.",
+              "type": "string",
+              "minLength": 1
+            },
+            "appPath": {
+              "description": "Simulator .app to install before capture (optional).",
+              "type": "string",
+              "minLength": 1
+            },
+            "appearance": {
+              "description": "Appearance forced before capture (optional).",
+              "type": "string",
+              "enum": [
+                "light",
+                "dark"
+              ]
+            }
+          },
+          "required": [
+            "bundleId"
+          ],
+          "additionalProperties": false
+        },
+        "mode": {
+          "description": "How the app is made repeatable, so two takes of a scenario show the same thing.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "description": "demo-build: the app's own demo mode (fixtures, fixed clock, canned AI and network, no ads or prompts) with the real UI. emulators: local backend emulators with a seed. seed: the real services with a synthetic account (least repeatable).",
+              "type": "string",
+              "enum": [
+                "demo-build",
+                "emulators",
+                "seed"
+              ]
+            },
+            "build": {
+              "description": "Builds the demo app into demo.ios.appPath (for example flutter build ios --simulator --dart-define=DEMO=true). Run by capture --build, never on its own.",
+              "type": "object",
+              "properties": {
+                "command": {
+                  "description": "argv array, run without a shell",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "cwd": {
+                  "description": "Working directory, relative to app.yaml's folder. Defaults to app.root.",
+                  "type": "string",
+                  "minLength": 1
+                },
+                "timeoutSeconds": {
+                  "description": "The build is stopped after this.",
+                  "type": "number",
+                  "minimum": 1,
+                  "maximum": 3600,
+                  "default": 900
+                },
+                "env": {
+                  "description": "Extra environment. Secret-looking names must use ${NAME} references.",
+                  "type": "object",
+                  "propertyNames": {
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                  },
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "command"
+              ],
+              "additionalProperties": false
+            },
+            "notes": {
+              "description": "What the mode fixes and what it leaves live, in a sentence or two.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        "ready": {
+          "description": "Exits 0 when the demo environment is up (for example, local emulators). Checked before capture.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "description": "argv array, run without a shell",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "cwd": {
+              "description": "Working directory, relative to app.yaml's folder. Defaults to app.root.",
+              "type": "string",
+              "minLength": 1
+            },
+            "timeoutSeconds": {
+              "description": "The command is stopped (with everything it started) after this.",
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 60
+            },
+            "env": {
+              "description": "Extra environment. Secret-looking names must use ${NAME} references.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        "setup": {
+          "description": "Runs once before a capture session. Must exit.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "description": "argv array, run without a shell",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "cwd": {
+              "description": "Working directory, relative to app.yaml's folder. Defaults to app.root.",
+              "type": "string",
+              "minLength": 1
+            },
+            "timeoutSeconds": {
+              "description": "The command is stopped (with everything it started) after this.",
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 60
+            },
+            "env": {
+              "description": "Extra environment. Secret-looking names must use ${NAME} references.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        "reset": {
+          "description": "Runs before each scenario to restore its initial state.",
+          "type": "object",
+          "properties": {
+            "command": {
+              "description": "argv array, run without a shell",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1
+            },
+            "cwd": {
+              "description": "Working directory, relative to app.yaml's folder. Defaults to app.root.",
+              "type": "string",
+              "minLength": 1
+            },
+            "timeoutSeconds": {
+              "description": "The command is stopped (with everything it started) after this.",
+              "type": "number",
+              "minimum": 1,
+              "maximum": 3600,
+              "default": 60
+            },
+            "env": {
+              "description": "Extra environment. Secret-looking names must use ${NAME} references.",
+              "type": "object",
+              "propertyNames": {
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        "scenarios": {
+          "description": "Scenario ids must be unique.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1
+              },
+              "benefit": {
+                "description": "What the user gets, in plain words.",
+                "type": "string",
+                "minLength": 1
+              },
+              "runner": {
+                "description": "command: run `command` while recording. scene: run `steps` (agent-device and Maestro) while recording, typing at a human pace. import: use an existing recording (`file`).",
+                "type": "string",
+                "enum": [
+                  "command",
+                  "import",
+                  "scene"
+                ]
+              },
+              "command": {
+                "description": "argv array, run without a shell",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "minItems": 1
+              },
+              "cwd": {
+                "description": "Working directory, relative to app.yaml's folder. Defaults to app.root.",
+                "type": "string",
+                "minLength": 1
+              },
+              "timeoutSeconds": {
+                "description": "The command is stopped (with everything it started) after this.",
+                "type": "number",
+                "minimum": 1,
+                "maximum": 3600,
+                "default": 60
+              },
+              "env": {
+                "description": "Extra environment. Secret-looking names must use ${NAME} references.",
+                "type": "object",
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "steps": {
+                "description": "runner: scene — on-camera steps, one action each (scripts/lib/scene.ts).",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "maestro": {
+                      "description": "Maestro flow to run on this simulator (path relative to app.yaml's folder).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "run": {
+                      "description": "Any argv, run in the scenario cwd with its env: an e2e test or a custom script that drives this simulator. No shell.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "minItems": 1
+                    },
+                    "replay": {
+                      "description": "agent-device script (.ad, saved with --save-script) to replay on this simulator (path relative to app.yaml's folder).",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tap": {
+                      "description": "agent-device selector to tap, e.g. id=\"send\".",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tapAt": {
+                      "description": "Tap at [x, y] in points (the device's coordinate space). Last resort, when no selector is unique: it depends on the device and the layout.",
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5000
+                      },
+                      "minItems": 2,
+                      "maxItems": 2
+                    },
+                    "type": {
+                      "description": "Text to type into the focused field, at XCTest's pace (~13 keys/s). On camera: never a secret.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "wait": {
+                      "description": "agent-device selector to wait for.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "waitText": {
+                      "description": "Text to wait for.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "pause": {
+                      "description": "Milliseconds to hold still, so the viewer can read.",
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 30000
+                    },
+                    "scroll": {
+                      "type": "string",
+                      "enum": [
+                        "up",
+                        "down"
+                      ]
+                    },
+                    "until": {
+                      "description": "scroll: selector to scroll to.",
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "delayMs": {
+                      "description": "type: delay between keys (each key then costs a round trip, ~0.3 s).",
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000
+                    },
+                    "timeoutMs": {
+                      "description": "wait / waitText: how long to wait. Default 10000.",
+                      "type": "integer",
+                      "minimum": 100,
+                      "maximum": 120000
+                    },
+                    "optional": {
+                      "description": "Carry on when this step fails.",
+                      "type": "boolean",
+                      "default": false
+                    },
+                    "mark": {
+                      "description": "Names this step's moment in the recording (where the screen answers a tap, where a wait's target appears), so concepts can say at: <mark> instead of seconds. Found from the picture after each capture.",
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "oneOf": [
+                    {
+                      "required": [
+                        "maestro"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "run"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "replay"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "tap"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "tapAt"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "type"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "wait"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "waitText"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "pause"
+                      ]
+                    },
+                    {
+                      "required": [
+                        "scroll"
+                      ]
+                    }
+                  ]
+                },
+                "minItems": 1
+              },
+              "file": {
+                "description": "runner: import — MP4/MOV to use as the capture.",
+                "type": "string",
+                "minLength": 1
+              },
+              "expected": {
+                "description": "Visible end state, for review.",
+                "type": "string",
+                "minLength": 1
+              },
+              "verify": {
+                "type": "object",
+                "properties": {
+                  "selector": {
+                    "description": "agent-device selector that must be visible at the end.",
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "selector"
+                ],
+                "additionalProperties": false
+              },
+              "leadInSeconds": {
+                "description": "Recorded before the flow starts; trimmed to taste later.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10,
+                "default": 1
+              },
+              "holdSeconds": {
+                "description": "Recorded after the flow ends.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 10,
+                "default": 1.5
+              }
+            },
+            "required": [
+              "id",
+              "description",
+              "benefit",
+              "runner"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "command"
+                    }
+                  },
+                  "required": [
+                    "runner"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "command"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "file"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "scene"
+                    }
+                  },
+                  "required": [
+                    "runner"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "steps"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "command"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "file"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "import"
+                    }
+                  },
+                  "required": [
+                    "runner"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "file"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "command"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "cwd"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "env"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "ios",
+        "scenarios"
+      ],
+      "additionalProperties": false
+    },
+    "capture": {
+      "type": "object",
+      "properties": {
+        "codec": {
+          "description": "simctl recordVideo codec.",
+          "type": "string",
+          "enum": [
+            "hevc",
+            "h264"
+          ],
+          "default": "hevc"
+        },
+        "recorder": {
+          "description": "simctl runs xcrun simctl io recordVideo; agent-device records through agent-device (which also uses simctl on simulators).",
+          "type": "string",
+          "enum": [
+            "simctl",
+            "agent-device"
+          ],
+          "default": "simctl"
+        },
+        "agentDevice": {
+          "description": "agent-device command and target flags; {udid} is replaced. Used to record (recorder: agent-device), and to verify scenario end states when a scenario has verify.selector.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "default": [
+            "agent-device",
+            "--platform",
+            "ios",
+            "--udid",
+            "{udid}"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "production": {
+      "type": "object",
+      "properties": {
+        "formats": {
+          "description": "landscape 16:9 and portrait 9:16 are the full film; social is a short 9:16 cut (socialSeconds) for Reels, TikTok and Shorts.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "landscape",
+              "portrait",
+              "social"
+            ]
+          },
+          "minItems": 1,
+          "default": [
+            "landscape",
+            "portrait",
+            "social"
+          ]
+        },
+        "sampleSeconds": {
+          "type": "number",
+          "minimum": 4,
+          "maximum": 15,
+          "default": 8
+        },
+        "socialSeconds": {
+          "description": "Length of the social cut: hook, the core of the demo with dead time cut harder, and the CTA.",
+          "type": "number",
+          "minimum": 6,
+          "maximum": 30,
+          "default": 15
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "app",
+    "demo"
+  ],
+  "additionalProperties": false
+}

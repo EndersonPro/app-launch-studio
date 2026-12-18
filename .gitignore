@@ -1,0 +1,19 @@
+node_modules/
+.DS_Store
+
+# Media and render outputs stay out of Git
+*.mp4
+*.mov
+*.webm
+renders/
+*.gesture-telemetry.json
+
+# HyperFrames per-project state and caches
+.hyperframes/
+
+# GSAP is fetched, not vendored (Standard "no charge" license, not OSI)
+gsap.min.js
+# Local work that improves the skill: pilots, planning docs, spikes. Never published.
+.pilot/
+docs/
+spike/

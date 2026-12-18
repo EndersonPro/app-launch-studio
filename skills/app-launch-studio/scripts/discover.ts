@@ -1,0 +1,373 @@
+#!/usr/bin/env bun
+/**
+ * discover: a cheap, deterministic inventory of an app repo for the onboard workflow.
+ *
+ *   bun scripts/discover.ts <app-root>
+ *
+ * Prints JSON with facts read from files (each with its source) and short lists of the
+ * files worth reading next. It respects .gitignore (git ls-files when the root is a git
+ * repo), skips build output, binaries and dependencies, never executes project code (git runs
+ * with repo-configurable hooks such as core.fsmonitor turned off; symlinks are not followed)
+ * and never prints file contents beyond small identifiers. Exit 0, or 2 on bad arguments.
+ */
+import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
+import { bundleIdsFromPbxproj, detectFramework, type Framework } from "./doctor.ts";
+import { finish } from "./lib/output.ts";
+import { run } from "./lib/run.ts";
+
+/** Max entries per list in the output, to keep it small. */
+const LIST_CAP = 25;
+const FLOW_CAP = 100;
+const SKIP_DIRS = new Set(["node_modules", "build", "dist", ".dart_tool", "Pods", ".git", ".gradle", ".expo", "DerivedData", ".next", "coverage", ".turbo"]);
+
+export interface Fact {
+  value: string;
+  source: string;
+}
+
+export interface Discovery {
+  schemaVersion: 1;
+  root: string;
+  framework: Framework;
+  fileCount: number;
+  facts: {
+    name?: Fact;
+    displayName?: Fact;
+    description?: Fact;
+    version?: Fact;
+    iosBundleIds: Fact[];
+    androidApplicationIds: Fact[];
+    languages: Fact[];
+    /** Ad SDKs the app depends on: ads on camera need a plan (an ad-free mode for the demo). */
+    adSdks: Fact[];
+  };
+  files: {
+    docs: string[];
+    designDocs: string[];
+    agentInstructions: string[];
+    theme: string[];
+    fonts: string[];
+    brandAssets: string[];
+    e2eFlows: { path: string; appId?: string; name?: string; tags?: string[] }[];
+    integrationTests: string[];
+    demoData: string[];
+    marketing: string[];
+    screenshots: string[];
+    landing: string[];
+  };
+  truncated: Record<string, number>;
+}
+
+// ---------------------------------------------------------------- file listing
+
+/** Repo-relative file paths: git's view when available (respects .gitignore), else a filtered walk. */
+export async function listFiles(root: string): Promise<string[]> {
+  // A repo's own .git/config can name programs git runs (core.fsmonitor, hooks): turn them off.
+  const git = await run(
+    ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false", "-C", root, "ls-files", "-co", "--exclude-standard", "-z"],
+    { timeoutMs: 10_000, env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } },
+  );
+  const files = git.code === 0 ? git.stdout.split("\0").filter(Boolean) : walk(root, root);
+  // Skip dependency and build folders (directory components only, so a file named "build" stays).
+  return files.filter((f) => !f.split("/").slice(0, -1).some((part) => SKIP_DIRS.has(part)));
+}
+
+function walk(root: string, dir: string, out: string[] = []): string[] {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return out;
+  }
+  for (const name of entries) {
+    const full = join(dir, name);
+    let st: ReturnType<typeof lstatSync>;
+    try {
+      st = lstatSync(full); // do not follow symlinks out of the repo
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
+      if (!SKIP_DIRS.has(name)) walk(root, full, out);
+    }
+    else if (st.isFile()) out.push(relative(root, full));
+    if (out.length > 50_000) break;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- classifiers (pure, tested)
+
+const TEXT_DOC = /\.(md|mdx|txt)$/i;
+const SOURCE_EXT = /\.(dart|ts|tsx|js|jsx|swift|kt|css|scss|json|ya?ml)$/i;
+
+export function classify(files: string[]): Discovery["files"] & { truncated: Record<string, number> } {
+  const lists: Record<string, string[]> = {
+    docs: [],
+    designDocs: [],
+    agentInstructions: [],
+    theme: [],
+    fonts: [],
+    brandAssets: [],
+    integrationTests: [],
+    demoData: [],
+    marketing: [],
+    screenshots: [],
+    landing: [],
+  };
+  const flows: string[] = [];
+  const push = (key: string, f: string) => lists[key]?.push(f);
+
+  for (const f of files) {
+    const lower = f.toLowerCase();
+    const name = basename(lower);
+    const top = lower.split("/")[0] ?? "";
+    const isHidden = top.startsWith(".") && top !== ".maestro";
+
+    if (["agents.md", "claude.md", ".cursorrules", "copilot-instructions.md"].includes(name)) push("agentInstructions", f);
+    else if (!isHidden && TEXT_DOC.test(name) && (/^(design|brand)\//.test(lower) || /^(design|direction|brand|style[-_ ]?guide|frame)\.mdx?$/.test(name))) push("designDocs", f);
+    else if (!isHidden && TEXT_DOC.test(name) && /^(readme|changelog|product|about|features|privacy)/.test(name) && !lower.includes("/test")) push("docs", f);
+    else if (!isHidden && TEXT_DOC.test(name) && /^(docs|doc)\//.test(lower)) push("docs", f);
+
+    if (/^\.maestro\/.*\.ya?ml$/.test(lower) && !lower.includes("/subflows/") && !name.startsWith("config")) flows.push(f);
+    if (/^(integration_test|e2e|detox|uitests?)\//.test(lower) || /uitests?\//.test(lower)) push("integrationTests", f);
+
+    if (/\.(ttf|otf|woff2?)$/.test(name) && !isHidden) push("fonts", f);
+    if (!isHidden && SOURCE_EXT.test(name) && isThemeFile(name) && !lower.startsWith("test/")) push("theme", f);
+    if (!isHidden && /\.(svg|png|pdf)$/.test(name) && /(logo|brand|mascot|wordmark|app[-_]?icon|icon_app|feature[-_ ]?graphic)/.test(lower) && !lower.includes("appiconset") && !lower.includes("mipmap")) push("brandAssets", f);
+    if (!isHidden && /(seed|fixture|demo|mock[-_]?data|sample[-_]?data|emulator)/.test(lower) && !/\.(png|jpe?g|webp)$/.test(name) && !lower.startsWith("test/")) push("demoData", f);
+    if (!isHidden && /^(launch|marketing|aso|press|store)\//.test(lower) && TEXT_DOC.test(name)) push("marketing", f);
+    if (/(^|\/)screenshots?\//.test(lower) && /\.(png|jpe?g)$/.test(name)) push("screenshots", f);
+    if (/^(site|web(site)?|landing|www)\//.test(lower) && /\.(astro|html|md|mdx|tsx|jsx)$/.test(name) && /(index|home|landing|hero|readme)/.test(name)) push("landing", f);
+  }
+
+  const truncated: Record<string, number> = {};
+  const cap = (key: string): string[] => {
+    const sorted = (lists[key] ?? []).sort(byDepthThenName);
+    if (sorted.length > LIST_CAP) truncated[key] = sorted.length;
+    return sorted.slice(0, LIST_CAP);
+  };
+  if (flows.length > FLOW_CAP) truncated.e2eFlows = flows.length;
+  return {
+    docs: cap("docs"),
+    designDocs: cap("designDocs"),
+    agentInstructions: cap("agentInstructions"),
+    theme: cap("theme"),
+    fonts: cap("fonts"),
+    brandAssets: cap("brandAssets"),
+    e2eFlows: flows.sort().slice(0, FLOW_CAP).map((path) => ({ path })),
+    integrationTests: cap("integrationTests"),
+    demoData: cap("demoData"),
+    marketing: cap("marketing"),
+    screenshots: cap("screenshots"),
+    landing: cap("landing"),
+    truncated,
+  };
+}
+
+const THEME_WORDS = new Set(["theme", "themes", "tokens", "colors", "colours", "color", "colour", "palette", "typography", "fonts", "spacing", "radius", "radii", "styles", "design"]);
+
+/** True for a theme or design-token source file, matched on whole name segments. */
+export function isThemeFile(name: string): boolean {
+  if (/(\.g\.|\.gen\.|\.test\.|\.spec\.|_test\.|mock)/.test(name)) return false;
+  const stem = name.replace(/\.[^.]+$/, "");
+  return stem.split(/[_.\-]|(?=[A-Z])/).some((part) => THEME_WORDS.has(part.toLowerCase()));
+}
+
+function byDepthThenName(a: string, b: string): number {
+  const d = a.split("/").length - b.split("/").length;
+  return d !== 0 ? d : a.localeCompare(b);
+}
+
+/** appId, name and tags from a Maestro flow header (the part before `---`). */
+export function maestroHeader(text: string): { appId?: string; name?: string; tags?: string[] } {
+  const head = text.split(/^---\s*$/m)[0] ?? "";
+  try {
+    const data = Bun.YAML.parse(head) as { appId?: unknown; name?: unknown; tags?: unknown } | null;
+    if (!data || typeof data !== "object") return {};
+    return {
+      ...(typeof data.appId === "string" ? { appId: data.appId } : {}),
+      ...(typeof data.name === "string" ? { name: data.name } : {}),
+      ...(Array.isArray(data.tags) ? { tags: data.tags.filter((t): t is string => typeof t === "string") } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
+/** Known ad SDK package names, by ecosystem. Matching is on whole package names. */
+const AD_SDKS = [
+  "google_mobile_ads",
+  "react-native-google-mobile-ads",
+  "expo-ads-admob",
+  "Google-Mobile-Ads-SDK",
+  "play-services-ads",
+  "applovin_max",
+  "AppLovinSDK",
+  "applovin-sdk",
+  "unity_ads_plugin",
+  "UnityAds",
+  "facebook_audience_network",
+  "FBAudienceNetwork",
+  "ironsource_mediation",
+  "IronSourceSDK",
+  "react-native-applovin-max",
+  "admob_flutter",
+  "play-services-ads-lite",
+  "react-native-fbads",
+  "react-native-admob",
+  "appodeal",
+  "Appodeal",
+  // Swift Package Manager identities (Package.resolved).
+  "googleads-mobile-ios",
+  "swift-package-manager-google-mobile-ads",
+  "unity-ads-ios",
+];
+
+export function adSdksIn(text: string): string[] {
+  // Commented-out dependencies do not count.
+  const live = text
+    .split("\n")
+    .filter((l) => !/^\s*(#|\/\/)/.test(l))
+    .join("\n");
+  return AD_SDKS.filter((name) => new RegExp(`(^|[^A-Za-z0-9_-])${name}([^A-Za-z0-9_-]|$)`).test(live));
+}
+
+/** applicationId values from Gradle build files (Groovy or Kotlin DSL). */
+export function androidApplicationIds(text: string): string[] {
+  return [...new Set([...text.matchAll(/applicationId\s*=?\s*["']([^"']+)["']/g)].map((m) => m[1] ?? "").filter(Boolean))];
+}
+
+/** Locale codes from localization file names (app_es.arb, es.json, values-es/strings.xml, es.lproj). */
+export function languagesFromFiles(files: string[]): Fact[] {
+  const found = new Map<string, string>();
+  for (const f of files) {
+    const name = basename(f);
+    const m =
+      /^[a-z_]*_([a-z]{2,3}(?:[_-][A-Za-z]{2,4})?)\.arb$/.exec(name) ??
+      /^([a-z]{2,3}(?:-[A-Za-z]{2,4})?)\.lproj$/.exec(f.split("/").find((p) => p.endsWith(".lproj")) ?? "") ??
+      (/(^|\/)(locales?|i18n|translations)\/[^/]+$/.test(f) ? /^([a-z]{2,3}(?:-[A-Za-z]{2,4})?)\.json$/.exec(name) : null);
+    const code = m?.[1]?.replace("_", "-");
+    if (code && !found.has(code)) found.set(code, f);
+  }
+  return [...found].map(([value, source]) => ({ value, source }));
+}
+
+// ---------------------------------------------------------------- facts from known files
+
+function readSmall(path: string, max = 200_000): string | null {
+  try {
+    const st = lstatSync(path); // a symlink could point outside the repo
+    if (!st.isFile() || st.size > max) return null;
+    return readFileSync(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
+async function plistString(path: string, key: string): Promise<string | null> {
+  try {
+    if (!lstatSync(path).isFile()) return null; // missing, or a symlink
+  } catch {
+    return null;
+  }
+  const r = await run(["plutil", "-extract", key, "raw", path], { timeoutMs: 5000 });
+  const v = r.code === 0 ? r.stdout.trim() : "";
+  return v && !v.includes("$(") ? v : null;
+}
+
+async function facts(root: string, framework: Framework, files: string[]): Promise<Discovery["facts"]> {
+  const out: Discovery["facts"] = { iosBundleIds: [], androidApplicationIds: [], languages: languagesFromFiles(files), adSdks: [] };
+  const resolved = files.filter((p) => p.endsWith("Package.resolved"));
+  for (const f of ["pubspec.yaml", "package.json", "ios/Podfile", "ios/Podfile.lock", "Podfile", "Podfile.lock", "android/app/build.gradle", "android/app/build.gradle.kts", "app/build.gradle", "app/build.gradle.kts", "gradle/libs.versions.toml", "Package.resolved", ...resolved]) {
+    const text = readSmall(join(root, f), 2_000_000);
+    for (const sdk of text ? adSdksIn(text) : []) if (!out.adSdks.some((x) => x.value === sdk)) out.adSdks.push({ value: sdk, source: f });
+  }
+
+  if (framework === "flutter") {
+    const pubspec = readSmall(join(root, "pubspec.yaml"));
+    if (pubspec) {
+      try {
+        const data = Bun.YAML.parse(pubspec) as { name?: string; description?: string; version?: string };
+        if (data.name) out.name = { value: data.name, source: "pubspec.yaml" };
+        if (data.description) out.description = { value: String(data.description).slice(0, 300), source: "pubspec.yaml" };
+        if (data.version) out.version = { value: String(data.version), source: "pubspec.yaml" };
+      } catch {
+        // Unparseable pubspec: leave the facts empty.
+      }
+    }
+  } else {
+    const pkg = readSmall(join(root, "package.json"));
+    if (pkg) {
+      try {
+        const data = JSON.parse(pkg) as { name?: string; description?: string; version?: string };
+        if (data.name) out.name = { value: data.name, source: "package.json" };
+        if (data.description) out.description = { value: data.description.slice(0, 300), source: "package.json" };
+        if (data.version) out.version = { value: data.version, source: "package.json" };
+      } catch {
+        // Ignore.
+      }
+    }
+    const appJson = readSmall(join(root, "app.json"));
+    if (appJson) {
+      try {
+        const expo = (JSON.parse(appJson) as { expo?: { name?: string; ios?: { bundleIdentifier?: string }; android?: { package?: string } } }).expo;
+        if (expo?.name) out.displayName = { value: expo.name, source: "app.json" };
+        if (expo?.ios?.bundleIdentifier) out.iosBundleIds.push({ value: expo.ios.bundleIdentifier, source: "app.json" });
+        if (expo?.android?.package) out.androidApplicationIds.push({ value: expo.android.package, source: "app.json" });
+      } catch {
+        // Ignore.
+      }
+    }
+  }
+
+  for (const f of files.filter((p) => p.endsWith(".xcodeproj/project.pbxproj"))) {
+    const text = readSmall(join(root, f), 5_000_000);
+    for (const id of text ? bundleIdsFromPbxproj(text) : []) {
+      if (!out.iosBundleIds.some((x) => x.value === id)) out.iosBundleIds.push({ value: id, source: f });
+    }
+  }
+  for (const f of files.filter((p) => /(^|\/)app\/build\.gradle(\.kts)?$/.test(p))) {
+    const text = readSmall(join(root, f));
+    for (const id of text ? androidApplicationIds(text) : []) out.androidApplicationIds.push({ value: id, source: f });
+  }
+
+  const infoPlists = files.filter((p) => /^ios\/[^/]+\/Info\.plist$/.test(p));
+  for (const f of infoPlists) {
+    const name = (await plistString(join(root, f), "CFBundleDisplayName")) ?? (await plistString(join(root, f), "CFBundleName"));
+    if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
+  }
+  return out;
+}
+
+export async function discover(rootArg: string): Promise<Discovery> {
+  const root = resolve(rootArg);
+  const files = await listFiles(root);
+  const framework = detectFramework(root);
+  const { truncated, ...lists } = classify(files);
+  lists.e2eFlows = lists.e2eFlows.map((flow) => {
+    const text = readSmall(join(root, flow.path), 100_000);
+    return { path: flow.path, ...(text ? maestroHeader(text) : {}) };
+  });
+  return {
+    schemaVersion: 1,
+    root,
+    framework,
+    fileCount: files.length,
+    facts: await facts(root, framework, files),
+    files: lists,
+    truncated,
+  };
+}
+
+if (import.meta.main) {
+  const args = process.argv.slice(2);
+  const root = args[0];
+  if (args.length !== 1 || !root || !existsSync(root) || !statSync(root).isDirectory()) {
+    console.error(JSON.stringify({ error: "usage: discover.ts <app-root> (an existing directory)" }));
+    process.exit(2);
+  }
+  await finish(await discover(root), 0);
+}
+
