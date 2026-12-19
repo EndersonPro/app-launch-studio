@@ -46,8 +46,15 @@ Use it for well-known categories where the UI speaks for itself.
 | `touch` | `ripple` | Where each tap lands, a grey dot with a light rim presses in (0.12 s) and releases as a fading ring, a moment before the screen answers. Only taps whose point the capture knows (scene `tap` and `tapAt` steps). Optional; absent means none. | rhythm |
 
 Zooms are not a recipe but beat data (`beats[].zooms`, see workflows/concept.md): a camera
-move on the whole beat toward a point of the recording, over 0.9 s × rhythm (power2.inOut,
-a gentle camera, never a snap). A beat with zooms skips `push-in`: the zoom is its camera. Use one per idea: the input while it is typed, the result when it lands. A zoom
+move on the whole beat toward a point of the recording. Like a camera operator, a move
+anticipates: it starts up to 40% of its length before its moment, so it lands as the thing
+happens. It lasts at least 0.9 s × rhythm, longer when it travels far (on average at most 0.4
+frame short sides, or 0.4 e-folds of scale, per second, whatever the rhythm), on a sine.inOut
+curve: a camera that glides, never a whip pan. A move gives way to the next one's start.
+Before a cut to another shot of the phone, the last zoom comes back out to be at rest on the
+cut when that fits unhurried after it has held; otherwise it stays in to the cut. Zooms close
+together therefore read as one continuous move: space them (or drop one) when each should
+land on its own. A beat with zooms skips `push-in`: the zoom is its camera. Use one per idea: the input while it is typed, the result when it lands. A zoom
 on everything is no zoom.
 
 A `tight` zoom is a detail shot: only the interaction (the field being typed in, the button

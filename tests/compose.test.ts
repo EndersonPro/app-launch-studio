@@ -154,8 +154,8 @@ describe("social cut", () => {
     const html = readFileSync(join(work, "p", "index.html"), "utf8");
     expect(html).toContain('<video id="b0-v" class="clip" src="assets/s1.mp4" data-start="0" data-duration="4" data-media-start="10"');
     expect(html).toContain('<video id="b0-v2" class="clip" src="assets/s1.mp4" data-start="4" data-duration="4" data-media-start="16"');
-    // Zoom at raw 17 = tight 15 = film 5.
-    expect(html).toMatch(/tl\.fromTo\("#b0-s", \{ x: 0, y: 0, scale: 1 \}, \{[^}]*scale: 2,[^}]*\}, 5\);/);
+    // Zoom at raw 17 = tight 15 = film 5; its 1.78 s move (ln 2 at 0.4/s) starts 40% early.
+    expect(html).toMatch(/tl\.fromTo\("#b0-s", \{ x: 0, y: 0, scale: 1 \}, \{[^}]*scale: 2,[^}]*duration: 1\.778[^}]*\}, 4\.289\);/);
   });
 });
 
@@ -234,8 +234,8 @@ describe("beatSegment", () => {
     // proof starts at 15: plays capture 17..20 for 3 s, holds 2 s from 18.
     expect(html).toContain('<video id="b2-v" class="clip" src="assets/s2.mp4" data-start="15" data-duration="3" data-media-start="17"');
     expect(html).toContain('<img id="b2-hold" class="clip" src="assets/s2-end.png" data-start="18" data-duration="2"');
-    // Zoom at capture 19 = film 17, and it stays in through the hold to the cut.
-    expect(html).toMatch(/tl\.fromTo\("#b2-s", \{ x: 0, y: 0, scale: 1 \}, \{[^}]*scale: 2[^}]*\}, 17\);/);
+    // Zoom at capture 19 = film 17 (its move a little ahead), and it stays in through the hold to the cut.
+    expect(html).toMatch(/tl\.fromTo\("#b2-s", \{ x: 0, y: 0, scale: 1 \}, \{[^}]*scale: 2[^}]*\}, 16\.289\);/);
     const { planSfx } = await import("../skills/app-launch-studio/scripts/lib/sfx.ts");
     const { events } = await planSfx([{ kind: "tap", scenario: "s2", at: 19.5 }, { kind: "tap", scenario: "s2", at: 21 }], timeline, { s1: c, s2: c }, async () => []);
     expect(events.map((e) => e.time)).toEqual([17.5]); // 21 is past the action: never on screen as motion
@@ -260,36 +260,76 @@ describe("zooms", () => {
   const t = (z: { scale: number }) => ({ x: -1, y: -1, scale: z.scale });
   const z = (at: number, until: number, scale = 2) => ({ at, until, scale, x: 0.5, y: 0.5 });
 
-  test("maps capture time to film time, moves in and back out", () => {
-    // Beat at film 3..9 shows capture 12..18.
+  test("maps capture time to film time, moves in and back out, each move a little ahead of its moment", () => {
+    // Beat at film 3..9 shows capture 12..18; moves start 40% of their length early.
     const moves = zoomMoves([z(13, 15)], { mediaStart: 12 }, { start: 3, duration: 6 }, 0.5, t);
     expect(moves).toEqual([
-      { at: 4, to: { x: -1, y: -1, scale: 2 }, duration: 0.5, zoom: z(13, 15) },
-      { at: 6, to: { x: 0, y: 0, scale: 1 }, duration: 0.5, zoom: null },
+      { at: 3.8, to: { x: -1, y: -1, scale: 2 }, duration: 0.5, zoom: z(13, 15) },
+      { at: 5.8, to: { x: 0, y: 0, scale: 1 }, duration: 0.5, zoom: null },
     ]);
   });
 
   test("goes straight from one zoom to the next when they are close, and stays in until the cut", () => {
     const moves = zoomMoves([z(13, 14), z(14.2, 20, 1.5)], { mediaStart: 12 }, { start: 3, duration: 6 }, 0.5, t);
     expect(moves.map((m) => [m.at, m.to.scale])).toEqual([
-      [4, 2],
-      [5.2, 1.5],
+      [3.8, 2],
+      [5, 1.5],
     ]);
   });
 
   test("zooms a short rest apart chain; with room to rest, the camera goes out between them", () => {
     const beat = { start: 0, duration: 20 };
-    const chained = zoomMoves([z(1, 4), z(5.5, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
-    expect(chained.map((m) => [m.at, m.to.scale])).toEqual([[1, 2], [5.5, 1.5], [9, 1]]); // 5.5 < 4 + 0.5 + 0.8 + 0.5
-    const rested = zoomMoves([z(1, 4), z(6, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
-    expect(rested.map((m) => [m.at, m.to.scale])).toEqual([[1, 2], [4, 1], [6, 1.5], [9, 1]]);
+    // Out, a 0.8 s rest and in again need 0.6 × 0.5 + 0.8 + 0.4 × 0.5 = 1.3 s between the zooms.
+    const chained = zoomMoves([z(1, 4), z(5, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
+    expect(chained.map((m) => [m.at, m.to.scale])).toEqual([[0.8, 2], [4.8, 1.5], [8.8, 1]]);
+    const rested = zoomMoves([z(1, 4), z(5.5, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
+    expect(rested.map((m) => [m.at, m.to.scale])).toEqual([[0.8, 2], [3.8, 1], [5.3, 1.5], [8.8, 1]]);
+  });
+
+  test("a far move takes longer and starts earlier; it gives way to the next move", () => {
+    const beat = { start: 0, duration: 20 };
+    const far = (_a: { scale: number }, b: { scale: number }) => (b.scale === 1.5 ? 1.4 : 0);
+    const moves = zoomMoves([z(1, 4), z(4.2, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t, undefined, { travel: far });
+    expect(moves.map((m) => [m.at, m.duration])).toEqual([[0.8, 0.5], [3.64, 1.4], [8.8, 0.5]]);
+    // The next move starts at 5.6 - 0.2: the far one, from 3.64, has until 5.4.
+    const tight = zoomMoves([z(1, 4), z(4.2, 5.4, 1.5), z(5.6, 9)], { mediaStart: 0 }, beat, 0.5, t, undefined, { travel: (_a, b) => (b.scale === 1.5 ? 2 : 0) });
+    expect(tight.map((m) => [m.at, m.duration])).toEqual([[0.8, 0.5], [3.4, 2], [5.4, 0.5], [8.8, 0.5]]);
+  });
+
+  test("a dropped rest leaves the camera where it is: the next move is timed from the zoom it leaves", () => {
+    // A is far from rest and from B; B sits where rest is. A rest is planned between them,
+    // then dropped (A needs its whole 3 s move): B's move must be timed from A, not from rest.
+    const at = (z: { scale: number }) => (z.scale === 2 ? { x: -9, y: 0, scale: 2 } : { x: 0, y: 0, scale: 2 });
+    const dist = (a: { x: number }, b: { x: number }) => Math.abs(a.x - b.x) / 3;
+    const moves = zoomMoves([z(1, 2.2), z(5.5, 9, 2.01)], { mediaStart: 0 }, { start: 0, duration: 20 }, 0.5, at, undefined, { travel: dist });
+    expect(moves.map((m) => [m.at, m.to.x, m.duration])).toEqual([[0, -9, 3], [4.3, 0, 3], [8.8, 0, 0.5]]);
+  });
+
+  test("a far next move never eats the zoom before it: that one keeps most of its move", () => {
+    const far = (_a: { scale: number }, b: { scale: number }) => (b.scale === 1.5 ? 3 : 0);
+    const moves = zoomMoves([z(1, 2), z(2, 9, 1.5)], { mediaStart: 0 }, { start: 0, duration: 20 }, 0.5, t, undefined, { travel: far });
+    expect(moves[0]?.duration).toBeGreaterThanOrEqual(0.375);
+    expect((moves[1]?.at ?? 0) >= (moves[0]?.at ?? 0) + (moves[0]?.duration ?? 0)).toBe(true);
+  });
+
+  test("before a cut to another shot of the phone, the last zoom arrives at rest on the cut", () => {
+    const beat = { start: 0, duration: 10 };
+    const moves = zoomMoves([z(5, 12)], { mediaStart: 0 }, beat, 0.6, t, undefined, { restAtEnd: true });
+    expect(moves.map((m) => [m.at, m.to.scale, m.duration])).toEqual([[4.76, 2, 0.6], [9.4, 1, 0.6]]);
+    // Without it, the zoom stays in until the cut.
+    expect(zoomMoves([z(5, 12)], { mediaStart: 0 }, beat, 0.6, t).map((m) => m.to.scale)).toEqual([2]);
+    // The return is optional: it never squeezes the zoom, which moves in and holds first.
+    const late = zoomMoves([z(8.5, 12)], { mediaStart: 0 }, beat, 0.6, t, undefined, { restAtEnd: true });
+    expect(late.map((m) => [m.at, m.to.scale])).toEqual([[8.26, 2], [9.4, 1]]);
+    const later = zoomMoves([z(9, 12)], { mediaStart: 0 }, beat, 0.6, t, undefined, { restAtEnd: true });
+    expect(later.map((m) => [m.at, m.to.scale])).toEqual([[8.76, 2]]);
   });
 
   test("a zoom already running at the cut moves in at the beat start; one with under a second on screen is skipped", () => {
     const moves = zoomMoves([z(10, 14), z(17.5, 25)], { mediaStart: 12 }, { start: 3, duration: 6 }, 0.5, t);
     expect(moves.map((m) => [m.at, m.to.scale])).toEqual([
       [3, 2],
-      [5, 1],
+      [4.8, 1],
     ]);
     expect(MIN_ZOOM_SECONDS).toBe(1);
   });
@@ -314,11 +354,12 @@ describe("zooms", () => {
     const html = readFileSync(join(out, "index.html"), "utf8");
     expect(html).toContain('<div class="stage" id="b1-s"><div class="device');
     expect(html).toContain('<div class="tz" id="b1-tz">');
-    // Demo beat starts at film 3 showing capture 7: the zoom at capture 9 is at film 5.
-    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: 0, y: 0, scale: 1 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2, duration: 0\.9, ease: "power2\.inOut", immediateRender: false \}, 5\);/);
-    expect(html).toContain('tl.fromTo("#b1-tz", { opacity: 1 }, { opacity: 0, immediateRender: false, duration: 0.54');
-    // Held, the zoom drifts on slowly (ease none) until it moves out at capture 12 = film 8.
-    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2\.08, duration: 2\.1, ease: "none", immediateRender: false \}, 5\.9\);/);
+    // Demo beat starts at film 3 showing capture 7: the zoom at capture 9 is at film 5, its
+    // 1.79 s glide starting 40% of it early.
+    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: 0, y: 0, scale: 1 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2, duration: 1\.79, ease: "sine\.inOut", immediateRender: false \}, 4\.284\);/);
+    expect(html).toContain('tl.fromTo("#b1-tz", { opacity: 1 }, { opacity: 0, immediateRender: false, duration: 1.074');
+    // Held, the zoom drifts on slowly (ease none) until it moves out ahead of capture 12 = film 8.
+    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2\.08, duration: 1\.21, ease: "none", immediateRender: false \}, 6\.074\);/);
     // The zoom is this beat's camera: no push-in on it; other demo beats keep theirs.
     expect(html).not.toContain('tl.fromTo("#b1-d", { scale: 0.94 }');
     expect(html).toContain('tl.fromTo("#b2-d", { scale: 0.94 }');
