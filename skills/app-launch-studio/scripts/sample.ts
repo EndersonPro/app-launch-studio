@@ -230,9 +230,12 @@ export async function sample(productionDir: string, options: { only?: string[]; 
   if (unknown.length > 0) return { ok: false, error: `unknown concept(s): ${unknown.join(", ")}` };
   const concepts = loaded.set.concepts.filter((c) => !options.only?.length || options.only.includes(c.id));
 
-  // Only the first demo beat's scenario is needed for a sample.
+  // Only the first demo beat's scenario is needed for a sample, but marks resolve for the
+  // whole concept, so every scenario it names is loaded when there is a capture of it.
   const needed = concepts.map((c) => c.style.beats.find((b) => b.kind === "demo")?.scenario).filter((x): x is string => !!x);
-  const { captures: loadedCaptures, missing } = await loadCaptures(config, needed);
+  const named = concepts.flatMap((c) => [...c.style.beats.map((b) => b.scenario), ...(c.audio?.sfx ?? []).map((q) => q.scenario)]).filter((x): x is string => !!x);
+  const { captures: loadedCaptures, missing: absent } = await loadCaptures(config, [...needed, ...named]);
+  const missing = absent.filter((id) => needed.includes(id));
   if (missing.length > 0) return { ok: false, error: `no usable capture for: ${missing.join(", ")}; run capture.ts first` };
 
   const gsapFile = await ensureGsap();

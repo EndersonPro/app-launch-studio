@@ -13,6 +13,7 @@
  *
  * 1. The offset is the one that puts the most taps, taps-at and scrolls right before a
  *    visual change (the screen answers a touch at once), refined to the median of those fits.
+ *    A touch answered only after the wait that follows it returned rules an offset down.
  * 2. A touch or typing step takes the first change that starts after a quiet moment (an
  *    onset) near its shifted start; when the shifted start falls in a dropped-frame gap, the
  *    first frame after the gap is where the viewer sees the answer.
@@ -190,8 +191,17 @@ export function globalOffset(steps: StepTiming[], changes: number[]): number | n
     let score = 0;
     let err = 0;
     let after = Number.NEGATIVE_INFINITY;
+    let late = Number.NEGATIVE_INFINITY;
     // In order, each change answering one touch at most.
-    for (const s of touches) {
+    for (const s of steps) {
+      // A wait saw the screen the touch before it led to: that answer cannot come after the
+      // wait returned. An offset that says so has matched each touch to the next one's change
+      // (a dropped-frame gap makes that look plausible), and pays for it, once per answer.
+      if (s.ok && WAITS.has(s.action) && after > s.end + d + WAIT_LATE && after !== late) {
+        score -= QUIET_CAP;
+        late = after;
+      }
+      if (!(s.ok && TOUCH.has(s.action))) continue;
       const a = answerAt(sorted, marks, s.start + d, after);
       if (!a) continue;
       after = a.t;
@@ -333,7 +343,13 @@ export function resolveMoments<C extends ConceptLike>(concept: C, marksOf: (scen
   const out = structuredClone(concept);
   let failed = false;
   const resolve = (ref: MomentRef, scenario: string, where: string): number => {
-    const r = resolveMoment(ref, marksOf(scenario) ?? {});
+    const marks = marksOf(scenario);
+    if (!marks && typeof ref === "string") {
+      errors.push(`${where}: no capture of "${scenario}" to find mark "${markName(ref)}" in (run capture.ts)`);
+      failed = true;
+      return 0;
+    }
+    const r = resolveMoment(ref, marks ?? {});
     if (typeof r === "string") {
       errors.push(`${where}: ${r}`);
       failed = true;

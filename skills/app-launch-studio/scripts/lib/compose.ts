@@ -70,8 +70,10 @@ const RHYTHM = { calm: 1.25, measured: 1, brisk: 0.8 } as const;
 const FADE = 0.25;
 /** With holdEnd, the recording still plays at least this long. */
 const MIN_PLAY_SECONDS = 0.5;
-/** Length of a zoom move, before the rhythm factor. */
-const ZOOM_MOVE = 0.55;
+/** Length of a zoom move, before the rhythm factor: slow enough to read as a camera, not a cut. */
+export const ZOOM_MOVE = 0.9;
+/** Between two zooms closer than this (plus both moves), the camera goes straight across. */
+export const ZOOM_REST = 0.8;
 /** How much a held zoom keeps growing until it moves on (a slow drift). */
 export const ZOOM_DRIFT = 1.04;
 /** A zoom capped below this scale is dropped: it would hide the copy for no visible gain. */
@@ -405,17 +407,17 @@ export interface CamState {
  * Camera move for a zoom: the beat's stage (device and its copy) scales by `scale` and
  * shifts so `point` (frame pixels) lands at the centre of the frame. The scale is capped
  * so the screen is never wider than the frame: app rows span the full width, and cutting
- * them reads as a mistake. A `tight` zoom (a detail shot) lifts that cap: only the
- * interaction fills the frame, for a moment. The stage scales from its top-left corner.
+ * them reads as a mistake. That holds for a `tight` zoom (a detail shot) too: it moves
+ * slower and may hold shorter, but never cuts a row; in a vertical frame it is as close
+ * as the width allows. The stage scales from its top-left corner.
  */
-export function zoomTransform(frame: { w: number; h: number }, screenWidth: number, point: { x: number; y: number }, scale: number, drift = 1, tight = false): CamState {
-  const widthCap = tight ? Number.POSITIVE_INFINITY : (frame.w * 0.96) / screenWidth;
+export function zoomTransform(frame: { w: number; h: number }, screenWidth: number, point: { x: number; y: number }, scale: number, drift = 1): CamState {
+  const widthCap = (frame.w * 0.96) / screenWidth;
   const capped = Math.max(1, Math.min(scale, widthCap));
   // Capped to (almost) nothing: no move at all, rather than a pan that slides the device away.
   if (capped < MIN_EFFECTIVE_ZOOM) return { x: 0, y: 0, scale: 1 };
-  // `drift` grows a held zoom a little, around the same point, never past the frame width
-  // (a tight zoom drifts freely: it is already past it).
-  const k = Math.max(capped, Math.min(capped * drift, tight ? Number.POSITIVE_INFINITY : (frame.w * 0.99) / screenWidth));
+  // `drift` grows a held zoom a little, around the same point, never past the frame width.
+  const k = Math.max(capped, Math.min(capped * drift, (frame.w * 0.99) / screenWidth));
   return { x: round(frame.w / 2 - k * point.x), y: round(frame.h / 2 - k * point.y), scale: round(k) };
 }
 
@@ -449,8 +451,9 @@ export function zoomMoves(
     const d = Math.min(mv, span / 3);
     out.push({ at: round(from), to: transform(m.z), duration: round(d), zoom: m.z });
     const next = mapped[i + 1];
-    const backBy = m.to + mv;
-    // Out again only when there is time before the next zoom or the cut.
+    // Out again only when the frame can rest between the zooms (out, a rest, in again) and
+    // before the cut; otherwise the camera holds and goes straight to the next one.
+    const backBy = m.to + mv + ZOOM_REST + (next?.z.tight ? move * TIGHT_MOVE : move);
     if (m.to < end - mv * 0.5 && !(next && next.from < backBy)) out.push({ at: round(m.to), to: rest, duration: round(Math.min(mv, end - m.to)), zoom: null });
   });
   return out;
@@ -510,7 +513,7 @@ export function zoomWarnings(timeline: TimedBeat[], captures: Record<string, Cap
     const skipped = tb.beat.zooms.length - shown;
     for (const z of tb.beat.zooms) {
       const span = seconds(z.until) - seconds(z.at);
-      if (z.tight && span > TIGHT_MAX) out.push(`beat "${tb.beat.id}": a tight zoom of ${round(span)}s keeps the phone's sides out of frame; detail shots read best under ${TIGHT_MAX}s`);
+      if (z.tight && span > TIGHT_MAX) out.push(`beat "${tb.beat.id}": a tight zoom of ${round(span)}s holds the detail too long: the viewer loses the phone; detail shots read best under ${TIGHT_MAX}s`);
     }
     if (skipped > 0) {
       out.push(`beat "${tb.beat.id}": ${skipped} zoom(s) skipped, less than ${MIN_ZOOM_SECONDS}s on screen (the beat shows ${tb.beat.scenario} ${toRaw(capture.cuts, seg.mediaStart)}-${toRaw(capture.cuts, round(seg.mediaStart + seg.playFor))}s${seg.holdFor > 0 ? `, then holds the end frame` : ""})`);
@@ -714,12 +717,13 @@ export function compose(input: ComposeInput): number {
     // Zooms: a camera move on the beat's stage, toward a point of the recording.
     let cam: CamState = { x: 0, y: 0, scale: 1 };
     const textFades: string[] = [];
-    const ease = style.rhythm === "brisk" ? "expo.inOut" : "power3.inOut";
+    // A camera eases gently: a steep curve snaps the middle of the move.
+    const ease = "power2.inOut";
     const pointOf = (z: Zoom) => ({
       x: d.x + pad + mediaBox.x + z.x * mediaBox.w,
       y: d.y + pad + mediaBox.y + z.y * mediaBox.h,
     });
-    const moves = zoomMoves(beat.zooms ?? [], seg, tb, ZOOM_MOVE * rf, (z) => zoomTransform({ w: W, h: H }, screen.w, pointOf(z), z.scale, 1, z.tight === true), (t) => toTight(capture.cuts, t));
+    const moves = zoomMoves(beat.zooms ?? [], seg, tb, ZOOM_MOVE * rf, (z) => zoomTransform({ w: W, h: H }, screen.w, pointOf(z), z.scale), (t) => toTight(capture.cuts, t));
     moves.forEach((m, i) => {
       if (m.to.scale === cam.scale && m.to.x === cam.x && m.to.y === cam.y) return;
       script.push(`tl.fromTo("#${id}-s", { x: ${cam.x}, y: ${cam.y}, scale: ${cam.scale} }, { x: ${m.to.x}, y: ${m.to.y}, scale: ${m.to.scale}, duration: ${m.duration}, ease: "${ease}", immediateRender: false }, ${m.at});`);
@@ -732,7 +736,7 @@ export function compose(input: ComposeInput): number {
       const holdFrom = r(m.at + m.duration);
       const holdTo = r(moves[i + 1]?.at ?? end);
       if (m.zoom && zoomedIn && holdTo - holdFrom >= 0.3) {
-        const drift = zoomTransform({ w: W, h: H }, screen.w, pointOf(m.zoom), m.zoom.scale, ZOOM_DRIFT, m.zoom.tight === true);
+        const drift = zoomTransform({ w: W, h: H }, screen.w, pointOf(m.zoom), m.zoom.scale, ZOOM_DRIFT);
         script.push(`tl.fromTo("#${id}-s", { x: ${cam.x}, y: ${cam.y}, scale: ${cam.scale} }, { x: ${drift.x}, y: ${drift.y}, scale: ${drift.scale}, duration: ${r(holdTo - holdFrom)}, ease: "none", immediateRender: false }, ${holdFrom});`);
         cam = drift;
       }

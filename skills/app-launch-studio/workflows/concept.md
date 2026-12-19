@@ -144,9 +144,10 @@ ffmpeg -v error -i captures/<scenario>/raw.mp4 -ss 12.2 -frames:v 1 -vf scale=30
   starts the move out; `x`, `y` (0–1, default 0.5) is the point of the recording brought to
   the centre of the frame; `scale` 1.1–4. The whole beat (device and copy) moves like a
   camera; the copy fades while zoomed in. The scale is capped so the app's width always fits
-  the frame, unless the zoom says `tight: true` (a detail shot that fills the frame with the
-  interaction for under 3 s; see creative-direction.md). Zooms must not overlap; one with less than 1 s on screen is skipped. Close
-  zooms chain without zooming out; sample and produce list zooms that will not show under
+  the frame, in every format: a zoom never cuts a row. `tight: true` makes it a detail shot
+  (slower move, under 3 s; see creative-direction.md). In vertical the screen nearly fills
+  the width already, so zooms there are gentle; aim them with `y`. Zooms must not overlap; one with less than 1 s on screen is skipped. Zooms
+  closer than the moves plus a 0.8 s rest chain without zooming out; sample and produce list zooms that will not show under
   `warnings`. A beat with zooms skips the `push-in` recipe. Aim at the element the copy talks about, and give the
   viewer at least 1.5 s to read it.
 - `audio.sfx` (not hashed: adding sounds keeps the approval): `typing` clicks once per

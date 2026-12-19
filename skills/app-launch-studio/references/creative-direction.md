@@ -46,16 +46,16 @@ Use it for well-known categories where the UI speaks for itself.
 | `touch` | `ripple` | Where each tap lands, a grey dot with a light rim presses in (0.12 s) and releases as a fading ring, a moment before the screen answers. Only taps whose point the capture knows (scene `tap` and `tapAt` steps). Optional; absent means none. | rhythm |
 
 Zooms are not a recipe but beat data (`beats[].zooms`, see workflows/concept.md): a camera
-move on the whole beat toward a point of the recording, over 0.55 s × rhythm (power3.inOut;
-expo.inOut when `brisk`). A beat with zooms skips `push-in`: the zoom is its camera. Use one per idea: the input while it is typed, the result when it lands. A zoom
+move on the whole beat toward a point of the recording, over 0.9 s × rhythm (power2.inOut,
+a gentle camera, never a snap). A beat with zooms skips `push-in`: the zoom is its camera. Use one per idea: the input while it is typed, the result when it lands. A zoom
 on everything is no zoom.
 
-A `tight` zoom is a detail shot: it may go past the frame's width, so only the interaction
-(the field being typed in, the button being pressed) fills the frame and the phone's sides
-leave it for a moment; its move is 1.6× slower, a camera travelling, not a cut. Keep it under
-3 capture seconds (sample and produce warn): longer, the viewer loses the phone. One or two
-per film. In vertical the phone is narrow on screen: past a scale of about 2.5 the recording
-is enlarged beyond its own pixels and softens.
+A `tight` zoom is a detail shot: only the interaction (the field being typed in, the button
+being pressed) and the rows around it fill the frame, and its move is 1.6× slower, a camera
+travelling, not a cut. It still never cuts a row: the screen is never wider than the frame.
+In landscape that leaves room up to about 4×; in vertical the phone already nearly fills the
+width, so a detail shot there is as close as the width allows. Keep it under 3 capture seconds
+(sample and produce warn): longer, the viewer loses the phone. One or two per film.
 
 ### Microinteractions (`style.motion.micro`)
 

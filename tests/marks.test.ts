@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sceneKey } from "../skills/app-launch-studio/scripts/capture.ts";
@@ -71,6 +71,16 @@ describe("alignSteps", () => {
     const steps = [step(1, "type", 12.4, 16.6), step(2, "tap", 17.05), step(3, "tap", 18.3), step(4, "tap", 19.5)];
     const m = alignSteps(steps, changes, 0);
     expect(m.slice(1).map((x) => x.t)).toEqual([16, 17.2, 18.4]);
+  });
+
+  test("a dropped-frame gap does not shift every touch onto the next one's change (a real take)", () => {
+    // Typing, the draft at 17.885, then no frames until the confirm at 19.758. Matching each
+    // touch one change late scores well too, but then the send's answer comes after the wait
+    // for the draft returned: that offset loses.
+    const take = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "gap-take.json"), "utf8")) as { steps: [number, string, number, number][]; changes: number[] };
+    const steps = take.steps.map(([i, a, s, e]) => step(i, a, s, e));
+    const m = alignSteps(steps, take.changes, -2.16);
+    expect(m.filter((x) => x.action === "tap").map((x) => x.t)).toEqual([17.885, 19.758, 20.648]);
   });
 
   test("a wait is pinned to what appeared, before it returned", () => {
@@ -157,8 +167,9 @@ describe("marks and taps", () => {
     expect(concept.style.beats[0]?.zooms[0]?.at).toBe("type-0.5"); // the authored concept is untouched
     const late = resolveMoments({ style: { beats: [{ id: "demo", scenario: "cap", zooms: [{ at: "send", until: "type" }] }] } }, () => marks);
     expect(late.errors.join()).toContain("is not after at");
-    const unknown = resolveMoments(concept, () => undefined).errors;
+    const unknown = resolveMoments(concept, () => ({})).errors;
     expect(unknown.join()).toContain('no mark "type"');
+    expect(resolveMoments(concept, () => undefined).errors.join()).toContain('no capture of "cap" to find mark "type"');
     expect(unknown.join()).not.toContain("is not after"); // no noise next to an unknown mark
     expect(resolveMoment("constructor", marks)).toContain('no mark "constructor"');
   });

@@ -277,6 +277,14 @@ describe("zooms", () => {
     ]);
   });
 
+  test("zooms a short rest apart chain; with room to rest, the camera goes out between them", () => {
+    const beat = { start: 0, duration: 20 };
+    const chained = zoomMoves([z(1, 4), z(5.5, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
+    expect(chained.map((m) => [m.at, m.to.scale])).toEqual([[1, 2], [5.5, 1.5], [9, 1]]); // 5.5 < 4 + 0.5 + 0.8 + 0.5
+    const rested = zoomMoves([z(1, 4), z(6, 9, 1.5)], { mediaStart: 0 }, beat, 0.5, t);
+    expect(rested.map((m) => [m.at, m.to.scale])).toEqual([[1, 2], [4, 1], [6, 1.5], [9, 1]]);
+  });
+
   test("a zoom already running at the cut moves in at the beat start; one with under a second on screen is skipped", () => {
     const moves = zoomMoves([z(10, 14), z(17.5, 25)], { mediaStart: 12 }, { start: 3, duration: 6 }, 0.5, t);
     expect(moves.map((m) => [m.at, m.to.scale])).toEqual([
@@ -307,10 +315,10 @@ describe("zooms", () => {
     expect(html).toContain('<div class="stage" id="b1-s"><div class="device');
     expect(html).toContain('<div class="tz" id="b1-tz">');
     // Demo beat starts at film 3 showing capture 7: the zoom at capture 9 is at film 5.
-    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: 0, y: 0, scale: 1 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2, duration: 0\.55, ease: "power3\.inOut", immediateRender: false \}, 5\);/);
-    expect(html).toContain('tl.fromTo("#b1-tz", { opacity: 1 }, { opacity: 0, immediateRender: false, duration: 0.33');
+    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: 0, y: 0, scale: 1 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2, duration: 0\.9, ease: "power2\.inOut", immediateRender: false \}, 5\);/);
+    expect(html).toContain('tl.fromTo("#b1-tz", { opacity: 1 }, { opacity: 0, immediateRender: false, duration: 0.54');
     // Held, the zoom drifts on slowly (ease none) until it moves out at capture 12 = film 8.
-    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2\.08, duration: 2\.45, ease: "none", immediateRender: false \}, 5\.55\);/);
+    expect(html).toMatch(/tl\.fromTo\("#b1-s", \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2 \}, \{ x: -?[0-9.]+, y: -?[0-9.]+, scale: 2\.08, duration: 2\.1, ease: "none", immediateRender: false \}, 5\.9\);/);
     // The zoom is this beat's camera: no push-in on it; other demo beats keep theirs.
     expect(html).not.toContain('tl.fromTo("#b1-d", { scale: 0.94 }');
     expect(html).toContain('tl.fromTo("#b2-d", { scale: 0.94 }');
@@ -408,11 +416,11 @@ describe("microinteractions", () => {
 });
 
 describe("reference look: realistic phone and detail shots", () => {
-  test("a tight zoom goes past the frame-width cap, drifts freely, and moves slower", () => {
+  test("a tight zoom keeps the frame-width cap, and moves slower", () => {
     const frame = { w: 1080, h: 1920 };
     expect(zoomTransform(frame, 600, { x: 540, y: 900 }, 3).scale).toBe(1.728); // capped: 0.96 × 1080 / 600
-    expect(zoomTransform(frame, 600, { x: 540, y: 900 }, 3, 1, true).scale).toBe(3);
-    expect(zoomTransform(frame, 600, { x: 540, y: 900 }, 3, 1.04, true).scale).toBe(3.12);
+    expect(zoomTransform(frame, 600, { x: 540, y: 900 }, 3, 1.04).scale).toBe(1.782); // drift: up to 0.99 × 1080 / 600
+    expect(zoomTransform({ w: 1920, h: 1080 }, 460, { x: 960, y: 540 }, 3).scale).toBe(3); // landscape has room
     const z = (tight: boolean) => ({ at: 2, until: 6, scale: 3, x: 0.5, y: 0.5, ...(tight ? { tight } : {}) });
     const move = (tight: boolean) => zoomMoves([z(tight)], { mediaStart: 0 }, { start: 0, duration: 10 }, 0.55, () => ({ x: 0, y: 0, scale: 3 }))[0]?.duration;
     expect(move(true)).toBe(0.88);
