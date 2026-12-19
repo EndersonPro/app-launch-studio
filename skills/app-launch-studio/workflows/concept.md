@@ -74,6 +74,7 @@ concepts:
         camera: push-in            # push-in | none
         text: kinetic-text         # kinetic-text | static
         touch: ripple              # optional: a mark where each tap lands
+        cameraSpeed: normal        # optional: slow | normal | fast, how fast zooms travel
         micro: [underline, cta-button, progress]   # optional microinteractions
       beats:
         - { id: hook, kind: hook, seconds: 3 }

@@ -306,6 +306,16 @@ describe("zooms and sound effects", () => {
     expect(hash(withZoom(", tight: true"))).not.toBe(hash(withZoom("")));
   });
 
+  test("cameraSpeed is style; normal is the same as not saying it; an unknown speed is an error", () => {
+    const parsed = (yaml: string) => parseConcepts(`schemaVersion: 1\nconcepts:${yaml.replaceAll("fonts/a.ttf", "/dev/null").replaceAll("fonts/b.ttf", "/dev/null")}`, "/tmp/x/c.yaml");
+    const base = concept("a");
+    const withSpeed = (v: string) => base.replace("text: kinetic-text }", `text: kinetic-text, cameraSpeed: ${v} }`);
+    const hash = (yaml: string) => styleHash(parsed(yaml).set?.concepts[0]?.style as never);
+    expect(hash(withSpeed("normal"))).toBe(hash(base));
+    expect(hash(withSpeed("slow"))).not.toBe(hash(base));
+    expect(parsed(withSpeed("warp")).errors.map((e) => e.path).join()).toContain("cameraSpeed");
+  });
+
   test("zooms are style (they change the hash); sound effects are audio (they do not)", () => {
     const style = (yaml: string) => parseConcepts(`schemaVersion: 1\nconcepts:${yaml.replaceAll("fonts/a.ttf", "/dev/null").replaceAll("fonts/b.ttf", "/dev/null")}`, "/tmp/x/c.yaml").set?.concepts[0]?.style;
     const base = style(concept("a"));

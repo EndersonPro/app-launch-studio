@@ -312,6 +312,15 @@ describe("zooms", () => {
     expect((moves[1]?.at ?? 0) >= (moves[0]?.at ?? 0) + (moves[0]?.duration ?? 0)).toBe(true);
   });
 
+  test("a zoom ending just before the cut stays in rather than whip back out", () => {
+    // 0.1 s before the cut, a 0.9 s return would get 0.46 s: it would whip, so it is dropped.
+    const moves = zoomMoves([z(5, 9.9)], { mediaStart: 0 }, { start: 0, duration: 10 }, 0.9, t);
+    expect(moves.map((m) => m.to.scale)).toEqual([2]);
+    // 0.5 s before, it anticipates and still glides (0.86 s).
+    const close = zoomMoves([z(5, 9.5)], { mediaStart: 0 }, { start: 0, duration: 10 }, 0.9, t);
+    expect(close.map((m) => [m.at, m.to.scale, m.duration])).toEqual([[4.64, 2, 0.9], [9.14, 1, 0.86]]);
+  });
+
   test("before a cut to another shot of the phone, the last zoom arrives at rest on the cut", () => {
     const beat = { start: 0, duration: 10 };
     const moves = zoomMoves([z(5, 12)], { mediaStart: 0 }, beat, 0.6, t, undefined, { restAtEnd: true });

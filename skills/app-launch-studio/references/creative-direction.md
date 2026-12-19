@@ -48,11 +48,18 @@ Use it for well-known categories where the UI speaks for itself.
 Zooms are not a recipe but beat data (`beats[].zooms`, see workflows/concept.md): a camera
 move on the whole beat toward a point of the recording. Like a camera operator, a move
 anticipates: it starts up to 40% of its length before its moment, so it lands as the thing
-happens. It lasts at least 0.9 s × rhythm, longer when it travels far (on average at most 0.4
-frame short sides, or 0.4 e-folds of scale, per second, whatever the rhythm), on a sine.inOut
-curve: a camera that glides, never a whip pan. A move gives way to the next one's start.
-Before a cut to another shot of the phone, the last zoom comes back out to be at rest on the
-cut when that fits unhurried after it has held; otherwise it stays in to the cut. Zooms close
+happens. It lasts at least 0.9 s × rhythm, longer when it travels far (at the normal
+cameraSpeed, on average at most 0.4 frame short sides, or 0.4 e-folds of scale, per second,
+whatever the rhythm), on a sine.inOut
+curve: a camera that glides, never a whip pan. `motion.cameraSpeed` sets the pace: `slow`
+(0.7× the speed, moves 1.3× longer: a lingering, premium glide), `normal` (the default),
+`fast` (1.4× the speed, moves 0.8× as long: still eased, for energetic feeds). A move gives
+way to the next one's start.
+A zoom that ends before its beat does comes back to rest after a moment held, and one that
+runs to the beat's end comes back out before a cut to another shot of the phone, in both
+cases only when an unhurried move still fits; otherwise it stays in to the cut, which then
+jumps from close to wide. When the next beat shows the phone, end the last zoom early enough
+for the camera to come back (about 2 s before the beat ends). Zooms close
 together therefore read as one continuous move: space them (or drop one) when each should
 land on its own. A beat with zooms skips `push-in`: the zoom is its camera. Use one per idea: the input while it is typed, the result when it lands. A zoom
 on everything is no zoom.

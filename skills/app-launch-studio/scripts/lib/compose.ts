@@ -80,6 +80,8 @@ export const ZOOM_REST = 0.8;
  * glides instead of whipping across the screen (sine.inOut peaks at about 1.6× this).
  */
 export const CAMERA_SPEED = 0.4;
+/** motion.cameraSpeed: the top speed and the shortest move, against normal. */
+export const CAMERA_SPEEDS = { slow: { speed: 0.7, move: 1.3 }, normal: { speed: 1, move: 1 }, fast: { speed: 1.4, move: 0.8 } } as const;
 /** A move starts up to this share of its length before its moment (it anticipates). */
 const LEAD = 0.4;
 /** A zoom holds at least this long before an optional return to rest. */
@@ -466,7 +468,7 @@ export function zoomMoves(
     .filter((m) => Math.min(m.to, end) - Math.max(m.from, beat.start) >= MIN_ZOOM_SECONDS);
   // The shots, in order: each zoom, and a return to rest where there may be room for one.
   // `base` is a move's shortest length; its real length depends on where the camera is.
-  type Shot = { at: number; to: CamState; base: number; zoom: Zoom | null };
+  type Shot = { at: number; to: CamState; base: number; zoom: Zoom | null; optional?: boolean };
   const shots: Shot[] = [];
   mapped.forEach((m, i) => {
     const target = transform(m.z);
@@ -477,12 +479,14 @@ export function zoomMoves(
       // Out again only when the frame can rest between the zooms (out, a rest, in again);
       // otherwise the camera goes straight to the next one.
       const nextIn = Math.max(next.z.tight ? move * TIGHT_MOVE : move, travel(rest, transform(next.z)));
-      if (next.from - m.to >= (1 - LEAD) * back + ZOOM_REST + LEAD * nextIn) shots.push({ at: m.to, to: rest, base: move, zoom: null });
+      if (next.from - m.to >= (1 - LEAD) * back + ZOOM_REST + LEAD * nextIn) shots.push({ at: m.to, to: rest, base: move, zoom: null, optional: true });
     } else if (m.to < end) {
+      // The zoom ends before the cut: the camera comes back after a moment held, when an
+      // unhurried move still fits.
       shots.push({ at: m.to, to: rest, base: move, zoom: null });
     } else if (options.restAtEnd) {
       // Timed to be at rest on the cut; dropped below if the zoom leaves no room for it.
-      shots.push({ at: end - (1 - LEAD) * back, to: rest, base: move, zoom: null });
+      shots.push({ at: end - (1 - LEAD) * back, to: rest, base: move, zoom: null, optional: true });
     }
   });
   const out: ZoomMove[] = [];
@@ -493,17 +497,19 @@ export function zoomMoves(
   for (let k = 0; k < shots.length; k++) {
     const shot = shots[k] as Shot;
     const w = want(shot, cam);
-    const start = Math.max(free, beat.start, shot.at - LEAD * w);
+    // A return that is not optional waits for the zoom to have held a moment.
+    const start = Math.max(free + (shot.zoom || shot.optional ? 0 : HOLD), beat.start, shot.at - LEAD * w);
     if (start >= end) break;
     // A return to rest is optional: it never squeezes the zoom before it, which gets its
     // whole move and a moment held first.
     const after = shots[k + 1];
-    if (shot.zoom && after && !after.zoom && anticipated(after, shot.to) - start < w + HOLD) shots.splice(k + 1, 1);
+    if (shot.zoom && after?.optional && anticipated(after, shot.to) - start < w + HOLD) shots.splice(k + 1, 1);
     const next = shots[k + 1];
     const limit = next ? anticipated(next, shot.to) : end;
     // A zoom's own move keeps most of its length: the next move waits for it instead.
     const d = Math.min(end - start, shot.zoom ? Math.min(w, Math.max(limit - start, w * SQUEEZE)) : Math.min(w, limit - start));
-    // A return to rest squeezed to a fraction of its length would whip: the zoom stays in.
+    // A return to rest squeezed to a fraction of its length would whip (a tween covers its
+    // whole distance in whatever time it gets): the zoom stays in to the cut instead.
     if (!shot.zoom && d < w * SQUEEZE) continue;
     if (w > 0 && d <= 0) continue;
     out.push({ at: round(start), to: shot.to, duration: round(d), zoom: shot.zoom });
@@ -772,19 +778,20 @@ export function compose(input: ComposeInput): number {
     let cam: CamState = { x: 0, y: 0, scale: 1 };
     const textFades: string[] = [];
     const ease = CAMERA_EASE;
+    const pace = CAMERA_SPEEDS[style.motion.cameraSpeed ?? "normal"];
     // How long a move needs for its distance, at CAMERA_SPEED (in frame short sides).
     const unit = Math.min(W, H);
     const travel = (a: CamState, b: CamState) => {
       const pan = Math.hypot((W / 2 - a.x) / a.scale - (W / 2 - b.x) / b.scale, (H / 2 - a.y) / a.scale - (H / 2 - b.y) / b.scale) * Math.max(a.scale, b.scale);
       // Not scaled by the rhythm: a brisk film cuts faster, its camera does not whip.
-      return Math.max(pan / unit, Math.abs(Math.log(b.scale / a.scale))) / CAMERA_SPEED;
+      return Math.max(pan / unit, Math.abs(Math.log(b.scale / a.scale))) / (CAMERA_SPEED * pace.speed);
     };
     const restAtEnd = !!timeline[i + 1]?.beat.scenario;
     const pointOf = (z: Zoom) => ({
       x: d.x + pad + mediaBox.x + z.x * mediaBox.w,
       y: d.y + pad + mediaBox.y + z.y * mediaBox.h,
     });
-    const moves = zoomMoves(beat.zooms ?? [], seg, tb, ZOOM_MOVE * rf, (z) => zoomTransform({ w: W, h: H }, screen.w, pointOf(z), z.scale), (t) => toTight(capture.cuts, t), { travel, restAtEnd });
+    const moves = zoomMoves(beat.zooms ?? [], seg, tb, ZOOM_MOVE * rf * pace.move, (z) => zoomTransform({ w: W, h: H }, screen.w, pointOf(z), z.scale), (t) => toTight(capture.cuts, t), { travel, restAtEnd });
     moves.forEach((m, i) => {
       if (m.to.scale === cam.scale && m.to.x === cam.x && m.to.y === cam.y) return;
       script.push(`tl.fromTo("#${id}-s", { x: ${cam.x}, y: ${cam.y}, scale: ${cam.scale} }, { x: ${m.to.x}, y: ${m.to.y}, scale: ${m.to.scale}, duration: ${m.duration}, ease: "${ease}", immediateRender: false }, ${m.at});`);

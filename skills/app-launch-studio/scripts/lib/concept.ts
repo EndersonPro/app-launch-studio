@@ -21,6 +21,8 @@ export const DEVICE_TREATMENTS = ["framed", "full-bleed", "cropped-focus", "real
 export const BEAT_KINDS = ["hook", "demo", "proof", "cta"] as const;
 /** Motion recipes implemented by the composer (see references/motion-recipes.md). */
 export const RECIPES = { device: ["device-reveal", "none"], camera: ["push-in", "none"], text: ["kinetic-text", "static"], touch: ["ripple", "none"] } as const;
+/** How fast the zoom camera may travel (lib/compose.ts CAMERA_SPEEDS). */
+export const CAMERA_SPEEDS = ["slow", "normal", "fast"] as const;
 /** Microinteractions on the film's own elements (references/creative-direction.md). */
 export const MICRO = ["underline", "pluck", "cta-button", "progress", "spring"] as const;
 /** Style fields compared when checking that concepts really differ. */
@@ -69,6 +71,7 @@ const styleSpec: Spec = {
         camera: { kind: "string", enum: RECIPES.camera },
         text: { kind: "string", enum: RECIPES.text },
         touch: { kind: "string", enum: RECIPES.touch, description: "ripple: a soft touch mark where each tap lands (taps whose point the capture knows). Absent = none." },
+        cameraSpeed: { kind: "string", enum: CAMERA_SPEEDS, description: "How fast zooms travel: slow (a lingering glide), normal (the default), fast (a quicker camera, still eased). Absent = normal." },
         micro: {
           kind: "array",
           items: { kind: "string", enum: MICRO },
@@ -240,7 +243,7 @@ export interface Style {
   rhythm: (typeof RHYTHMS)[number];
   composition: (typeof COMPOSITIONS)[number];
   deviceTreatment: (typeof DEVICE_TREATMENTS)[number];
-  motion: { device: string; camera: string; text: string; touch?: string; micro?: (typeof MICRO)[number][] };
+  motion: { device: string; camera: string; text: string; touch?: string; cameraSpeed?: (typeof CAMERA_SPEEDS)[number]; micro?: (typeof MICRO)[number][] };
   beats: Beat[];
 }
 
@@ -333,10 +336,12 @@ export function normalZooms(zooms: Zoom[]): Zoom[] {
 }
 
 function motionKey(motion: Style["motion"]): Style["motion"] {
-  const { touch, micro, ...rest } = motion;
+  const { touch, micro, cameraSpeed, ...rest } = motion;
   return {
     ...rest,
     ...(touch && touch !== "none" ? { touch } : {}),
+    // The default speed, said or not, is one look.
+    ...(cameraSpeed && cameraSpeed !== "normal" ? { cameraSpeed } : {}),
     // A set: order and an empty list do not change the look.
     ...(micro?.length ? { micro: [...new Set(micro)].sort() } : {}),
   };
