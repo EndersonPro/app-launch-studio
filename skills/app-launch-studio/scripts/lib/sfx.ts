@@ -44,12 +44,12 @@ export interface SfxEvent {
 
 export const SAMPLE_RATE = 48_000;
 /** Bump when synthesis, mixing or keystroke detection changes, so cached renders re-render. */
-export const SFX_VERSION = 1;
+export const SFX_VERSION = 2;
 /** Real keyboards rarely go faster than this; automation types ~30 keys/s, so clicks are thinned. */
 export const MIN_KEY_GAP = 0.07;
 const DEFAULT_VOLUME = 0.6;
-/** A whoosh starts this long before the cut it leads into. */
-const WHOOSH_LEAD = 0.2;
+/** A whoosh starts this long before the cut it leads into: it swells through the cross-fade. */
+const WHOOSH_LEAD = 0.1;
 
 /** mulberry32: small, fast, deterministic. */
 export function prng(seed: number): () => number {
@@ -67,7 +67,7 @@ export function prng(seed: number): () => number {
 export function synth(kind: SfxKind, variant: number): Float32Array {
   const rnd = prng(1 + SFX_KINDS.indexOf(kind) * 1000 + variant);
   const noise = () => rnd() * 2 - 1;
-  const seconds = kind === "typing" ? 0.05 : kind === "tap" ? 0.12 : 0.45;
+  const seconds = kind === "typing" ? 0.05 : kind === "tap" ? 0.12 : 0.7;
   const n = Math.round(seconds * SAMPLE_RATE);
   const out = new Float32Array(n);
   let lp = 0;
@@ -87,11 +87,12 @@ export function synth(kind: SfxKind, variant: number): Float32Array {
     } else if (kind === "tap") {
       v = Math.sin(2 * Math.PI * 150 * t) * Math.exp(-t * 45) * 0.6 + noise() * Math.exp(-t * 500) * 0.15;
     } else {
-      // Air: low-passed noise whose cutoff rises and falls, under a smooth swell.
+      // Soft air: darker low-passed noise whose cutoff rises and falls under a slow swell, to
+      // sit under a cross-fade rather than announce a swipe.
       const env = Math.sin((Math.PI * t) / seconds) ** 2;
-      const cutoff = 0.02 + 0.12 * env;
+      const cutoff = 0.008 + 0.05 * env;
       lp += cutoff * (noise() - lp);
-      v = lp * env * 1.6;
+      v = lp * env * 2.2;
     }
     out[i] = v;
   }

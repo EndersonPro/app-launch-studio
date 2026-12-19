@@ -16,7 +16,7 @@ describe("synthesis", () => {
     for (const kind of ["typing", "tap", "whoosh"] as const) {
       const s = synth(kind, 0);
       expect(s.length).toBeGreaterThan(0);
-      expect(s.length).toBeLessThanOrEqual(0.5 * SAMPLE_RATE);
+      expect(s.length).toBeLessThanOrEqual(0.7 * SAMPLE_RATE);
       expect(Math.max(...s.map(Math.abs))).toBeLessThan(2);
       expect(Math.max(...s.map(Math.abs))).toBeGreaterThan(0.05);
     }
@@ -98,7 +98,7 @@ describe("planSfx", () => {
     );
     expect(events.map((e) => [e.kind, e.time, e.gain])).toEqual([
       ["tap", 5, 1],
-      ["whoosh", 8.8, 0.6],
+      ["whoosh", 8.9, 0.6], // 0.1 s ahead: it swells through the cross-fade
     ]);
     expect(warnings.join()).toContain('whoosh on beat "hook": it opens the film');
   });

@@ -88,13 +88,16 @@ describe("compose", () => {
     expect(html).toContain('data-duration="23.5"');
     // demo beat is 12 s, capture window 8 s: play 8 s from trimIn, hold the end frame 4 s.
     expect(html).toContain('src="assets/s1.mp4" data-start="3" data-duration="8" data-media-start="7"');
-    expect(html).toContain('<img id="b1-hold" class="clip" src="assets/s1-end.png" data-start="11" data-duration="4"');
+    // The hold runs 0.5 s past the beat: the next beat cross-fades in over it.
+    expect(html).toContain('<img id="b1-hold" class="clip" src="assets/s1-end.png" data-start="11" data-duration="4.5"');
     expect(html).toContain('<span class="w">&lt;b&gt;</span> <span class="w">&amp;</span>');
     expect(html).not.toContain("<b>");
     // No kicker: the closing card shows the icon and falls back to the brand name.
     expect(html).toContain('<img class="icon" src="assets/icon.png" alt="" /><div class="headline cta-name"><span class="w">Brand</span></div>');
-    // Beats fade out into the cut, except the last.
-    expect(html).toContain('tl.to("#b0-t", { autoAlpha: 0, duration: 0.25, ease: "power1.in" }, 2.75);');
+    // Beats cross-fade, except the last: a device without the reveal recipe fades in over the
+    // beat before; text never dissolves into text: it is gone by the cut (0.3 s before it).
+    expect(html).toContain('tl.to("#b0-t", { autoAlpha: 0, duration: 0.3, ease: "power1.in" }, 2.7);');
+    expect(html).toMatch(/tl\.fromTo\("#b2-d", \{ autoAlpha: 0 \}, \{ autoAlpha: 1, duration: 0\.5, ease: "power1\.out", immediateRender: false \}, \d+(\.\d+)?\);/);
     expect(html).not.toContain('tl.to("#b3-t"');
     expect(html).not.toContain("../");
     expect(html).not.toMatch(/Math\.random|Date\.now|https?:\/\//);
@@ -239,6 +242,30 @@ describe("beatSegment", () => {
     const { planSfx } = await import("../skills/app-launch-studio/scripts/lib/sfx.ts");
     const { events } = await planSfx([{ kind: "tap", scenario: "s2", at: 19.5 }, { kind: "tap", scenario: "s2", at: 21 }], timeline, { s1: c, s2: c }, async () => []);
     expect(events.map((e) => e.time)).toEqual([17.5]); // 21 is past the action: never on screen as motion
+  });
+});
+
+describe("cross-fades", () => {
+  test("a beat that plays to the end of its footage cross-fades on its end frame, never past the file", () => {
+    const work = mkdtempSync(join(tmpdir(), "als-compose-xfade-"));
+    writeFileSync(join(work, "v.mp4"), "v");
+    writeFileSync(join(work, "end.png"), "p");
+    writeFileSync(join(work, "g.js"), "");
+    const c = { file: join(work, "v.mp4"), width: 1206, height: 2622, trimIn: 10, trimOut: 20, endFrame: join(work, "end.png") };
+    const two = [
+      { id: "a", kind: "demo" as const, scenario: "s1", seconds: 4 },
+      { id: "b", kind: "demo" as const, scenario: "s1", seconds: 4, anchor: "start" as const },
+      { id: "c", kind: "cta" as const, seconds: 2 },
+    ];
+    compose({ concept: makeConcept({ beats: two }), format: FORMATS.landscape, timeline: fullTimeline(two), captures: { s1: c }, outDir: join(work, "p"), gsapFile: join(work, "g.js"), brand: "B" });
+    const html = readFileSync(join(work, "p", "index.html"), "utf8");
+    // a plays capture 16..20, the end of the footage: the 0.5 s tail is the end frame.
+    expect(html).toContain('<video id="b0-v" class="clip" src="assets/s1.mp4" data-start="0" data-duration="4" data-media-start="16"');
+    expect(html).toContain('<img id="b0-hold" class="clip" src="assets/s1-end.png" data-start="4" data-duration="0.5"');
+    // b plays 10..14: footage goes on, so the video itself plays through the fade. Into the
+    // CTA there is no tail: b is gone by the cut.
+    expect(html).toContain('<video id="b1-v" class="clip" src="assets/s1.mp4" data-start="4" data-duration="4" data-media-start="10"');
+    expect(html).not.toContain('id="b1-hold"');
   });
 });
 

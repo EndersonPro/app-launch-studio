@@ -102,7 +102,7 @@ concepts:
       sfx:
         - { kind: typing, scenario: ai-capture, at: escribe-1, until: envia, band: [0.47, 0.62] }
         - { kind: tap, scenario: ai-capture, at: envia }
-        - { kind: whoosh, beat: cta, volume: 0.4 }
+        - { kind: whoosh, beat: cta, volume: 0.35 }   # a soft swell under the cross-fade
 ```
 
 A demo beat shorter than its capture's action window keeps the end of the action (`anchor: end`,

@@ -110,11 +110,22 @@ Whatever the treatment, the phone is always whole and at the recording's real pr
 never cropped into a window, never stretched. Only a zoom (a camera move) may take part of
 it out of frame, for a moment.
 
+## Cuts
+
+Beats cross-fade: the next beat fades in over the first 0.5 s × rhythm of its time while the
+one leaving fades out a little behind it (its recording keeps playing through it), so a cut
+never pops and never dips to the ground. Text does not dissolve into text: a beat's copy is
+gone by the cut, and the next beat's copy builds in with its own motion. Between two shots
+of the phone, end at rest (see zooms above): the dissolve then only changes the screen.
+
 ## Sound
 
 Sound effects (`audio.sfx`) make the interaction felt: key clicks under real typing, a soft
-tap when a button is pressed, a whoosh into a cut. Keep them under the picture: clicks at
-0.5–0.6, whooshes at 0.4–0.5, at most one whoosh per cut, none on every cut. Music, when the
+tap when a button is pressed. Keep them under the picture: clicks at 0.5–0.6. A whoosh is a
+soft swell of air under a cut's cross-fade; it suggests motion, so it suits a cut into a new
+idea (the CTA, a change of place), not a cut between two shots of the same phone, where it
+reads as a sound with nothing moving. Use it at 0.3–0.4, at most one per film or two, and
+render the film without it once to compare: silence under a dissolve is often better. Music, when the
 owner supplies a licensed track, goes in `audio.music`; effects mix over it.
 
 ## Copy rules

@@ -66,8 +66,11 @@ export interface TimedBeat {
 }
 
 const RHYTHM = { calm: 1.25, measured: 1, brisk: 0.8 } as const;
-/** Cross-fade length at cuts, before the rhythm factor. */
-const FADE = 0.25;
+/**
+ * Cross-fade at cuts, before the rhythm factor: the next beat fades in over the one leaving,
+ * which fades out a little behind it, so no cut pops and none dips to the ground.
+ */
+export const XFADE = 0.5;
 /** With holdEnd, the recording still plays at least this long. */
 const MIN_PLAY_SECONDS = 0.5;
 /** Length of a zoom move, before the rhythm factor: slow enough to read as a camera, not a cut. */
@@ -616,7 +619,7 @@ export function compose(input: ComposeInput): number {
   const H = format.height;
   const s = (H > W ? W : H) / 1080;
   const rf = RHYTHM[style.rhythm];
-  const fade = r(FADE * rf);
+  const xfade = r(XFADE * rf);
   const total = round(timeline.reduce((t, b) => Math.max(t, b.start + b.duration), 0));
 
   rmSync(outDir, { recursive: true, force: true });
@@ -656,11 +659,26 @@ export function compose(input: ComposeInput): number {
     const capture = beat.scenario ? captures[beat.scenario] : undefined;
     const aspect = capture ? capture.width / capture.height : 0.46;
     const lay = layout(concept, format, aspect, beat.kind);
-    const out = Math.min(fade, duration / 4);
-    const show = (sel: string) => {
-      script.push(`tl.set("${sel}", { autoAlpha: 1 }, ${start});`);
-      // Fade out into the cut instead of a hard pop, so no frame is empty between beats.
-      if (!isLast) script.push(`tl.to("${sel}", { autoAlpha: 0, duration: ${r(out)}, ease: "power1.in" }, ${r(end - out)});`);
+    // The cross-fade with the next beat: this beat stays on screen that much past its end
+    // (not into a card of text, which it leaves before the cut).
+    const next = timeline[i + 1];
+    const prev = timeline[i - 1];
+    const xfOut = next ? r(Math.min(xfade, duration / 4, next.duration / 4)) : 0;
+    const tailFor = next?.beat.scenario ? xfOut : 0;
+    const xfIn = prev ? r(Math.min(xfade, duration / 4, prev.duration / 4)) : 0;
+    /**
+     * Visible for the beat. A picture (`fadeIn`) cross-fades: it comes in over the beat before,
+     * and the next beat comes in over it while it leaves a little behind. Text never dissolves
+     * into other text: it is gone by the cut, and the next beat's text builds in on its own.
+     */
+    const show = (sel: string, fadeIn = false, text = false) => {
+      if (fadeIn && xfIn > 0) script.push(`tl.fromTo("${sel}", { autoAlpha: 0 }, { autoAlpha: 1, duration: ${xfIn}, ease: "power1.out", immediateRender: false }, ${start});`);
+      else script.push(`tl.set("${sel}", { autoAlpha: 1 }, ${start});`);
+      if (!next) return;
+      if (text) script.push(`tl.to("${sel}", { autoAlpha: 0, duration: ${r(xfOut * 0.6)}, ease: "power1.in" }, ${r(end - xfOut * 0.6)});`);
+      // Into a card of text (hook, CTA) the picture is gone by the cut: the copy builds on a clear ground.
+      else if (!next.beat.scenario) script.push(`tl.to("${sel}", { autoAlpha: 0, duration: ${xfOut}, ease: "power1.inOut" }, ${r(end - xfOut)});`);
+      else script.push(`tl.to("${sel}", { autoAlpha: 0, duration: ${xfOut}, ease: "power1.in" }, ${end});`);
     };
     const textBlock = (inner: string) =>
       `<div class="text${lay.textAlign === "center" ? " center" : ""}" id="${id}-t" style="left:${px(lay.text.x)};top:${px(lay.text.y)};width:${px(lay.text.w)};height:${px(lay.text.h)};text-align:${lay.textAlign};align-items:${lay.textAlign === "center" ? "center" : "flex-start"}">${micro.has("underline") ? inner.replaceAll('<span class="em">', '<span class="em"><span class="uline"></span>') : inner}</div>`;
@@ -717,7 +735,7 @@ export function compose(input: ComposeInput): number {
         inner = `<div class="rule"></div>${words.kicker ? `<div class="kicker">${text(words.kicker)}</div>` : ""}<div class="headline">${wordSpans(words.headline)}</div>${words.supporting ? `<div class="sub">${text(words.supporting)}</div>` : ""}`;
       }
       elements.push(textBlock(inner));
-      show(`#${id}-t`);
+      show(`#${id}-t`, false, true);
       microText(`#${id}-t`, inner, animateText(`#${id}-t`, start, duration, inner), end);
       return;
     }
@@ -742,10 +760,19 @@ export function compose(input: ComposeInput): number {
     // The whole recording fills the screen exactly (same aspect): nothing cropped, nothing stretched.
     const mediaBox: Box = { x: 0, y: 0, ...screen };
     // One clip per stretch between cuts: dead time is jumped over, the rest plays as recorded.
-    let media = rawPieces(capture.cuts, seg.mediaStart, seg.playFor)
-      .map((p, k) => `<video id="${id}-v${k ? k + 1 : ""}" class="clip" src="${src}" ${timing(start + (p.tight - seg.mediaStart), p.length)} data-media-start="${p.raw}" muted playsinline></video>`)
+    // The last piece plays on through the cross-fade into the next beat, as far as there is
+    // footage (past the window there may be no frames: the screen would go blank); the end
+    // frame covers the rest.
+    const pieces = rawPieces(capture.cuts, seg.mediaStart, seg.playFor);
+    const tail = seg.holdFor > 0 ? -1 : pieces.length - 1;
+    const lastPiece = pieces[pieces.length - 1];
+    const room = lastPiece ? Math.max(0, capture.trimOut - (lastPiece.raw + lastPiece.length)) : 0;
+    const videoTail = tail >= 0 ? Math.min(tailFor, room) : 0;
+    const imageTail = seg.holdFor > 0 ? seg.holdFor + tailFor : capture.endFrame ? round(tailFor - videoTail) : 0;
+    let media = pieces
+      .map((p, k) => `<video id="${id}-v${k ? k + 1 : ""}" class="clip" src="${src}" ${timing(start + (p.tight - seg.mediaStart), p.length + (k === tail ? videoTail : 0))} data-media-start="${p.raw}" muted playsinline></video>`)
       .join("");
-    if (seg.holdFor > 0) media += `<img id="${id}-hold" class="clip" src="assets/${beat.scenario}-end.png" ${timing(start + seg.playFor, seg.holdFor)} alt="" />`;
+    if (imageTail > 0) media += `<img id="${id}-hold" class="clip" src="assets/${beat.scenario}-end.png" ${timing(start + seg.playFor + (seg.holdFor > 0 ? 0 : videoTail), imageTail)} alt="" />`;
     // Touch marks: where the finger lands, a soft dot that presses in and releases as a ring.
     if (style.motion.touch === "ripple") {
       const dot = screen.w * 0.12;
@@ -764,8 +791,10 @@ export function compose(input: ComposeInput): number {
     stage.push(
       `<div class="device ${frame ? "framed" : realistic ? "realistic" : ""}" id="${id}-d" style="left:${px(d.x)};top:${px(d.y)};width:${px(d.w)};height:${px(d.h)};padding:${px(pad)};border-radius:${px(radius)}${realistic ? `;--vol:${px(d.h * 0.06)};--vol-gap:${px(d.h * 0.06 + d.h * 0.018)}` : ""}"><div class="screen" style="border-radius:${px(Math.max(2, radius - pad))}">${media}</div></div>`,
     );
-    show(`#${id}-d`);
-    if (style.motion.device === "device-reveal" && !deviceShown) {
+    // The device reveal fades it in on its own; otherwise it cross-fades in.
+    const revealed = style.motion.device === "device-reveal" && !deviceShown;
+    show(`#${id}-d`, !revealed);
+    if (revealed) {
       // spring: the device settles with a small overshoot instead of gliding to a stop.
       script.push(`tl.fromTo("#${id}-d", { y: ${r(H * 0.12)}, opacity: 0 }, { y: 0, opacity: 1, duration: ${r(Math.min((micro.has("spring") ? 1 : 0.9) * rf, duration / 3))}, ease: "${micro.has("spring") ? "back.out(1.6)" : "power3.out"}" }, ${start});`);
     }
@@ -822,7 +851,7 @@ export function compose(input: ComposeInput): number {
       // Its own wrapper, so zooms can fade the copy without touching its entrance animation.
       stage.push(`<div class="tz" id="${id}-tz">${textBlock(inner)}</div>`);
       script.push(...textFades);
-      show(`#${id}-t`);
+      show(`#${id}-t`, false, true);
       microText(`#${id}-t`, inner, animateText(`#${id}-t`, start, duration, inner), end);
     }
     // Untimed wrapper: the camera moves it; its children keep their own visibility.
