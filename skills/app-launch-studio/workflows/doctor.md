@@ -36,6 +36,7 @@ Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and
   recorder; then the copy app.yaml names in `capture.agentDevice` must run (`app-agent-device`).
   Otherwise it is optional. Without it, scenarios still run through their own
   commands, but you cannot explore the app or check scenario end states with it.
+- `rust` and `film-libraries`: only for 3D films ([film](film.md)). Everything else works without them.
 - `paid-provider-keys`: a dotenv file with HeyGen or Gemini keys sits where tools may load
   it on their own. Tell the developer, and do not render from that directory.
 - `app-simulator-build` warning about a build **without an arm64 slice** (for example x86_64 only): the app runs only under Rosetta, and

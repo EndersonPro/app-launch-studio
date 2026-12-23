@@ -204,6 +204,20 @@ function hyperframesSkillsCheck(): Check {
       };
 }
 
+/** Rust and the libraries FFrames links, for 3D films only (workflows/film.md). */
+async function filmChecks(): Promise<Check[]> {
+  const [rust, libs] = await Promise.all([
+    versionCheck("rust", ["cargo", "--version"], { required: false, min: VERSIONS.rustMin, hint: "Only for 3D films: https://rustup.rs (the developer installs it)" }),
+    run(["pkg-config", "--exists", "x264"], { timeoutMs: PROBE_TIMEOUT_MS }),
+  ]);
+  return [
+    rust,
+    libs.code === 0
+      ? { id: "film-libraries", status: "ok", required: false, detail: "pkg-config finds x264" }
+      : { id: "film-libraries", status: "warn", required: false, detail: "pkg-config or x264 is missing; only 3D films need them", hint: "brew install pkg-config x264 x265 opus nasm ninja" },
+  ];
+}
+
 async function xcodeCheck(): Promise<Check> {
   const r = await run(["xcodebuild", "-version"], { timeoutMs: PROBE_TIMEOUT_MS });
   if (r.code !== 0) {
@@ -443,6 +457,7 @@ export async function doctor(options: { appRoot?: string; cwd?: string } = {}): 
       min: VERSIONS.agentDeviceMin,
       hint: "npm i -g agent-device@latest (needed for runner: scene and the agent-device recorder; also verifies scenario end states)",
     }),
+    filmChecks(),
     diskCheck(options.appRoot ?? cwd),
     Promise.resolve(paidKeysCheck(options.appRoot ? [cwd, options.appRoot, join(options.appRoot, ".app-launch")] : [cwd])),
   ];

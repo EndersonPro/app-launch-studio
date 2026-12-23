@@ -2,7 +2,7 @@
 name: app-launch-studio
 description: Turns a real mobile app into launch videos. Reads the repo to understand the product and its design system, records deterministic demo scenarios on the iOS Simulator, proposes three creative directions, renders short samples for approval, then produces landscape (16:9) and vertical (9:16) videos locally with HyperFrames. Use when someone asks for a launch video, promo video, social reel or feature video of their mobile app, or wants to set up, continue or revise such a production.
 license: MIT
-compatibility: macOS with Xcode and an iOS Simulator; Bun >= 1.4.5; Node >= 22.19 and FFmpeg for HyperFrames. No paid services or accounts.
+compatibility: macOS with Xcode and an iOS Simulator; Bun >= 1.4.5; Node >= 22.19 and FFmpeg for HyperFrames; Rust >= 1.88 only for 3D films. No paid services or accounts.
 ---
 
 # App Launch Studio
@@ -15,7 +15,7 @@ through the scripts in `scripts/`, and those scripts report in JSON.
 
 - **Real product only.** Every frame of the app comes from a real recording. Do not mock up
   UI, invent features, or make claims the repo or the developer cannot back.
-- **Local and free.** Render with HyperFrames on this machine. Run external tools with the
+- **Local and free.** Render on this machine, with HyperFrames or, for 3D films, FFrames. Run external tools with the
   environment from `scripts/lib/env.ts`, which strips paid-provider keys and turns telemetry
   off. Never enable HeyGen, ElevenLabs, Gemini, cloud render or any credit-based provider.
 - **No production data.** Use demo builds, emulators or synthetic data. Stop and say so if a
@@ -56,6 +56,7 @@ Pick the workflow from the request. Load only the guide you need.
 | concept | Proposing three creative directions | [workflows/concept.md](workflows/concept.md) |
 | sample | Rendering short samples of the directions and recording the approval | [workflows/sample.md](workflows/sample.md) |
 | produce | Rendering the approved production in 16:9 and 9:16, then QA | [workflows/produce.md](workflows/produce.md) |
+| film | A 3D film directed for this app: the recording on a modelled phone, a travelling camera, interface pieces that rise off the glass | [workflows/film.md](workflows/film.md) |
 
 ## Scripts
 
@@ -71,6 +72,7 @@ it worked.
 | `scripts/concept.ts` | Checks `concepts.yaml` (references, distinctness, style hashes) and records the owner's approval. |
 | `scripts/sample.ts` | Composes, lints and renders an 8 s sample of each concept, and writes a contact sheet for review. |
 | `scripts/produce.ts` | Checks the approval gate, renders the full film in 16:9 and 9:16, and runs QA (ffprobe, blackdetect, freezedetect). |
+| `scripts/film.ts` | Creates a 3D film (a small Rust crate on top of `assets/stage`) from captures, renders stills for review, and renders the video with QA. Needs Rust. |
 
 v1 targets the iOS Simulator only. Android, physical devices and other export formats are
 not available yet. If someone asks for them, say so.
