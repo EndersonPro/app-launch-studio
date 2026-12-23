@@ -42,6 +42,13 @@ impl Area {
         Self::new(x0 / width, y0 / height, x1 / width, y1 / height)
     }
 
+    /// The part of this area between these fractions of it: `(0.1, 0.0, 0.9, 0.5)` is its top
+    /// half without the sides. For the piece of an element worth lifting.
+    pub fn part(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Self {
+        let (w, h) = (self.x1 - self.x0, self.y1 - self.y0);
+        Self::new(self.x0 + w * x0, self.y0 + h * y0, self.x0 + w * x1, self.y0 + h * y1)
+    }
+
     pub fn center(&self) -> (f32, f32) {
         ((self.x0 + self.x1) / 2.0, (self.y0 + self.y1) / 2.0)
     }

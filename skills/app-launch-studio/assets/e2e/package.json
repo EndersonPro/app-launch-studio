@@ -1,0 +1,12 @@
+{
+  "name": "app-launch-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": { "check": "tsc --noEmit" },
+  "devDependencies": {
+    "@e2e-dev/mobile": "0.13.1",
+    "@types/node": "22.20.8",
+    "e2e": "0.26.1",
+    "typescript": "6.0.3"
+  }
+}

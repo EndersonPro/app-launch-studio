@@ -57,6 +57,7 @@ Pick the workflow from the request. Load only the guide you need.
 | sample | Rendering short samples of the directions and recording the approval | [workflows/sample.md](workflows/sample.md) |
 | produce | Rendering the approved production in 16:9 and 9:16, then QA | [workflows/produce.md](workflows/produce.md) |
 | film | A 3D film directed for this app: the recording on a modelled phone, a travelling camera, interface pieces that rise off the glass | [workflows/film.md](workflows/film.md) |
+| e2e | Filming a scenario with an e2e.com test, which names the moments and says where elements are | [workflows/e2e.md](workflows/e2e.md) |
 
 ## Scripts
 
@@ -68,7 +69,7 @@ it worked.
 | `scripts/doctor.ts` | Checks the machine and the app. Read-only. |
 | `scripts/discover.ts` | Inventories an app repo for onboard: facts with their sources, and the files to read. |
 | `scripts/config.ts` | Validates `app.yaml` and prints its JSON Schema. |
-| `scripts/capture.ts` | Records the demo scenarios (reset → record → scenario → hold → stop): a command, or a scene of steps that types at a human pace (`runner: scene`), or imports existing recordings. Writes `captures/<id>/` with `raw.mp4`, `start.png`, `end.png`, `manifest.json` and `events.json`, and reuses unchanged captures. `--build` builds and installs the demo app (`demo.mode.build`); `--repeat` records each scenario a second time and compares (`repeat.json`). Sample and produce add `analysis.json`, and for scenes `marks.json` and `marks.png` (named moments). |
+| `scripts/capture.ts` | Records the demo scenarios (reset → record → scenario → hold → stop): a command, or a scene of steps that types at a human pace (`runner: scene`), or an e2e.com test that films itself (`runner: e2e`), or imports existing recordings. Writes `captures/<id>/` with `raw.mp4`, `start.png`, `end.png`, `manifest.json` and `events.json`, and reuses unchanged captures. `--build` builds and installs the demo app (`demo.mode.build`); `--repeat` records each scenario a second time and compares (`repeat.json`). Sample, produce and film add `analysis.json`, and for scenes and e2e tests `marks.json` and `marks.png` (named moments). |
 | `scripts/concept.ts` | Checks `concepts.yaml` (references, distinctness, style hashes) and records the owner's approval. |
 | `scripts/sample.ts` | Composes, lints and renders an 8 s sample of each concept, and writes a contact sheet for review. |
 | `scripts/produce.ts` | Checks the approval gate, renders the full film in 16:9 and 9:16, and runs QA (ffprobe, blackdetect, freezedetect). |

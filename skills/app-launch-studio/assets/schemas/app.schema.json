@@ -313,12 +313,13 @@
                 "minLength": 1
               },
               "runner": {
-                "description": "command: run `command` while recording. scene: run `steps` (agent-device and Maestro) while recording, typing at a human pace. import: use an existing recording (`file`).",
+                "description": "command: run `command` while recording. scene: run `steps` (agent-device and Maestro) while recording, typing at a human pace. import: use an existing recording (`file`). e2e: run an e2e.com test (`test`) that records its own film.",
                 "type": "string",
                 "enum": [
                   "command",
                   "import",
-                  "scene"
+                  "scene",
+                  "e2e"
                 ]
               },
               "command": {
@@ -336,11 +337,10 @@
                 "minLength": 1
               },
               "timeoutSeconds": {
-                "description": "The command is stopped (with everything it started) after this.",
+                "description": "The scenario is stopped (with everything it started) after this. Default 60; 300 for runner e2e, whose test also does the off-camera part.",
                 "type": "number",
                 "minimum": 1,
-                "maximum": 3600,
-                "default": 60
+                "maximum": 3600
               },
               "env": {
                 "description": "Extra environment. Secret-looking names must use ${NAME} references.",
@@ -505,6 +505,16 @@
                 },
                 "minItems": 1
               },
+              "test": {
+                "description": "runner: e2e — test file inside the e2e.com project (`cwd`, by default the e2e folder next to app.yaml). It films one part with film.record.",
+                "type": "string",
+                "minLength": 1
+              },
+              "target": {
+                "description": "runner: e2e — target name in e2e.config.ts. Default ios.",
+                "type": "string",
+                "minLength": 1
+              },
               "file": {
                 "description": "runner: import — MP4/MOV to use as the capture.",
                 "type": "string",
@@ -649,6 +659,47 @@
                       {
                         "required": [
                           "steps"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "runner": {
+                      "const": "e2e"
+                    }
+                  },
+                  "required": [
+                    "runner"
+                  ]
+                },
+                "then": {
+                  "required": [
+                    "test"
+                  ],
+                  "not": {
+                    "anyOf": [
+                      {
+                        "required": [
+                          "command"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "file"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "steps"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "verify"
                         ]
                       }
                     ]

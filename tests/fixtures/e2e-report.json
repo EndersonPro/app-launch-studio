@@ -1,0 +1,296 @@
+{
+ "schemaVersion": "report-1",
+ "run": {
+  "errors": [],
+  "results": [
+   {
+    "testId": "tests/other.e2e.ts::other",
+    "attempts": []
+   },
+   {
+    "testId": "tests/personaliza.e2e.ts::personaliza",
+    "attempts": [
+     {
+      "status": "passed",
+      "steps": [
+       {
+        "id": "attempt:0",
+        "index": 0,
+        "kind": "app",
+        "api": "app.clearState",
+        "label": "",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:45.912Z",
+        "durationMs": 3807
+       },
+       {
+        "id": "attempt:1",
+        "index": 1,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(\"Tu nombre\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:49.720Z",
+        "durationMs": 1490
+       },
+       {
+        "id": "attempt:2",
+        "index": 2,
+        "kind": "locator",
+        "api": "locator.press",
+        "label": "getByRole(\"textbox\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:52.213Z",
+        "durationMs": 1108
+       },
+       {
+        "id": "attempt:3",
+        "index": 3,
+        "kind": "assertion",
+        "api": "expect.toBeVisible",
+        "label": "getByText(\"\u00bfDesde d\u00f3nde escuch\u00e1s?\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:53.322Z",
+        "durationMs": 28
+       },
+       {
+        "id": "attempt:4",
+        "index": 4,
+        "kind": "screen",
+        "api": "screen.tapAt",
+        "label": "(50%, 85%)",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:53.351Z",
+        "durationMs": 399
+       },
+       {
+        "id": "attempt:5",
+        "index": 5,
+        "kind": "locator",
+        "api": "locator.waitFor",
+        "label": "getByLabel(\"Solicitar a la app no rastrear\").first() \u2192 visible",
+        "status": "failed",
+        "startedAt": "2026-12-23T20:43:53.750Z",
+        "durationMs": 5030
+       },
+       {
+        "id": "attempt:6",
+        "index": 6,
+        "kind": "locator",
+        "api": "locator.waitFor",
+        "label": "getByLabel(\"Ahora no\").first() \u2192 visible",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:58.781Z",
+        "durationMs": 40
+       },
+       {
+        "id": "attempt:7",
+        "index": 7,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(\"Ahora no\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:58.821Z",
+        "durationMs": 342
+       },
+       {
+        "id": "attempt:8",
+        "index": 8,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(\"Abrir ajustes\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:43:59.164Z",
+        "durationMs": 847
+       },
+       {
+        "id": "attempt:9",
+        "index": 9,
+        "kind": "assertion",
+        "api": "expect.toBeVisible",
+        "label": "getByLabel(\"Acento\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:00.011Z",
+        "durationMs": 52
+       },
+       {
+        "id": "attempt:10",
+        "index": 10,
+        "kind": "app",
+        "api": "app.startRecording",
+        "label": "film",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:00.064Z",
+        "durationMs": 1002
+       },
+       {
+        "id": "attempt:11",
+        "index": 11,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film hold 1000",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:01.066Z",
+        "durationMs": 1000
+       },
+       {
+        "id": "attempt:12",
+        "index": 12,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film mark acentos",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:02.067Z",
+        "durationMs": 348
+       },
+       {
+        "id": "attempt:13",
+        "index": 13,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(\"Acento\").first()",
+        "parent": 12,
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:02.067Z",
+        "durationMs": 348
+       },
+       {
+        "id": "attempt:14",
+        "index": 14,
+        "kind": "assertion",
+        "api": "expect.toBeVisible",
+        "label": "getByLabel(/^Menta fresca/).first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:02.415Z",
+        "durationMs": 37
+       },
+       {
+        "id": "attempt:15",
+        "index": 15,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film area verde-pera 39.68 276 83.5 102",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:02.492Z",
+        "durationMs": 0
+       },
+       {
+        "id": "attempt:25",
+        "index": 25,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film area indigo 207 504 83.5 102",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:02.824Z",
+        "durationMs": 0
+       },
+       {
+        "id": "attempt:31",
+        "index": 31,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film hold 600",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:03.021Z",
+        "durationMs": 601
+       },
+       {
+        "id": "attempt:32",
+        "index": 32,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film mark elige-indigo",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:03.623Z",
+        "durationMs": 336
+       },
+       {
+        "id": "attempt:33",
+        "index": 33,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(/^\u00cdndigo crepuscular/).first()",
+        "parent": 32,
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:03.623Z",
+        "durationMs": 336
+       },
+       {
+        "id": "attempt:48",
+        "index": 48,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film mark elige-menta",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:08.966Z",
+        "durationMs": 348
+       },
+       {
+        "id": "attempt:49",
+        "index": 49,
+        "kind": "locator",
+        "api": "locator.tap",
+        "label": "getByLabel(/^Menta fresca/).first()",
+        "parent": 48,
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:08.966Z",
+        "durationMs": 348
+       },
+       {
+        "id": "attempt:50",
+        "index": 50,
+        "kind": "assertion",
+        "api": "expect.toBeVisible",
+        "label": "getByLabel(\"Modo de tema\").first()",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:09.314Z",
+        "durationMs": 334
+       },
+       {
+        "id": "attempt:51",
+        "index": 51,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film hold 1200",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:09.648Z",
+        "durationMs": 1201
+       },
+       {
+        "id": "attempt:52",
+        "index": 52,
+        "kind": "step",
+        "api": "test.step",
+        "label": "film hold 1000",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:10.850Z",
+        "durationMs": 1001
+       },
+       {
+        "id": "attempt:53",
+        "index": 53,
+        "kind": "app",
+        "api": "app.stopRecording",
+        "label": "",
+        "status": "passed",
+        "startedAt": "2026-12-23T20:44:11.851Z",
+        "durationMs": 666
+       }
+      ],
+      "artifacts": [
+       {
+        "kind": "video",
+        "path": "personaliza-ef70fc60e6bcddc4/attempt-1/recordings/001-film.mp4",
+        "startedAt": "2026-12-23T20:44:01.066Z",
+        "producer": {
+         "kind": "step",
+         "stepId": "attempt:53"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ }
+}

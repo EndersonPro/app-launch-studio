@@ -18,6 +18,8 @@ export interface TakeFile {
   frames: number[];
   marks: Record<string, number>;
   taps: Tap[];
+  /** Where the elements the test named were, as fractions of the recording. */
+  areas: Record<string, { x0: number; y0: number; x1: number; y1: number }>;
   /** The recording these times belong to. */
   source: SourceStamp;
 }
@@ -38,7 +40,7 @@ export function frameTimes(csv: string): number[] {
   return [...new Set(times)].sort((a, b) => a - b);
 }
 
-export function takeFile(id: string, capture: { width: number; height: number; marks: Record<string, Mark>; taps: Tap[] }, frames: number[], source: SourceStamp): TakeFile {
+export function takeFile(id: string, capture: { width: number; height: number; marks: Record<string, Mark>; taps: Tap[]; areas?: TakeFile["areas"] }, frames: number[], source: SourceStamp): TakeFile {
   if (frames.length === 0) throw new Error(`no frame times in the capture "${id}"`);
   return {
     file: `${id}.mp4`,
@@ -47,6 +49,7 @@ export function takeFile(id: string, capture: { width: number; height: number; m
     frames,
     marks: Object.fromEntries(Object.entries(capture.marks).map(([name, m]) => [name, m.t])),
     taps: capture.taps,
+    areas: capture.areas ?? {},
     source,
   };
 }

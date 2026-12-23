@@ -11,6 +11,7 @@
  *
  * For a `command` scenario: reset (off camera) → start recording → lead-in → run the
  * scenario command (argv, its cwd, its timeout) → hold → stop recording → verify → probe.
+ * An `e2e` scenario runs an e2e.com test that films itself (lib/e2e.ts).
  * An `import` scenario copies the given file instead. Results go to
  * `<app.yaml folder>/captures/<scenario>/`: raw.mp4 (or raw.mov), start.png, end.png,
  * manifest.json and events.json. A scenario whose inputs have not changed is reused
@@ -20,10 +21,12 @@
  * 2 on bad arguments or an unusable config.
  */
 import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { extname, isAbsolute, join, relative, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { type AppConfig, type CommandSpec, configPathFor, expandEnv, loadConfig, type Scenario } from "./lib/config.ts";
 import { agentDeviceRecorder, listDevices, lockDevice, pickDevice, type Recorder, type SimDevice, simctlRecorder } from "./lib/device.ts";
 import { activeWindow, extractFrame, frameSimilarity, probe, sceneChanges, type VideoInfo } from "./lib/media.ts";
+import { readRun, type E2eSpec, type E2eSteps } from "./lib/e2e.ts";
 import { finish } from "./lib/output.ts";
 import { compareTakes, type RepeatReport } from "./lib/repeat.ts";
 import { meaningfulTail, redactValues, run } from "./lib/run.ts";
@@ -156,6 +159,19 @@ export async function sceneFileHashes(scene: SceneSpec, configDir: string): Prom
   return out;
 }
 
+/**
+ * Hashes of what an e2e test is made of: everything in its project but installed packages, dot
+ * folders (results) and other tests. A file it imports from outside is not seen: --force then.
+ */
+export async function e2eFileHashes(spec: E2eSpec): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for await (const file of new Bun.Glob("**/*").scan({ cwd: spec.cwd, onlyFiles: true })) {
+    if (/(^|\/)node_modules\//.test(file) || (/\.e2e\.[a-z]+$/.test(file) && file !== spec.test)) continue;
+    out[file] = await hashFile(join(spec.cwd, file));
+  }
+  return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
 export interface KeyInputs {
   scenario: Scenario;
   config: AppConfig;
@@ -186,7 +202,11 @@ export function cacheKey(k: KeyInputs): string {
           id: scenario.id,
           runner: scenario.runner,
           // A scene's steps are hashed as written; a command's argv and its env names.
-          ...(scenario.scene ? { scene: sceneKey(scenario.scene, config.configDir) } : { run: cmd(scenario.run) }),
+          ...(scenario.scene
+            ? { scene: sceneKey(scenario.scene, config.configDir) }
+            : scenario.e2e
+              ? { e2e: { cwd: relative(config.configDir, scenario.e2e.cwd) || ".", test: scenario.e2e.test, target: scenario.e2e.target, env: Object.keys(scenario.e2e.env).sort() } }
+              : { run: cmd(scenario.run) }),
           leadIn: scenario.leadInSeconds,
           hold: scenario.holdSeconds,
           verify: scenario.verifySelector ?? null,
@@ -251,7 +271,7 @@ async function finishCapture(dir: string, file: string, scenario: Scenario, mani
 
 /** Removes what a previous attempt left, so a failure can never look like a valid cached capture. */
 function clearScenarioDir(dir: string): void {
-  for (const f of ["manifest.json", "events.json", "start.png", "end.png", "raw.mp4", "raw.mov", "raw.partial.mp4", "raw.partial.mov"]) rmSync(join(dir, f), { force: true });
+  for (const f of ["manifest.json", "events.json", "e2e.json", "start.png", "end.png", "raw.mp4", "raw.mov", "raw.partial.mp4", "raw.partial.mov"]) rmSync(join(dir, f), { force: true });
   // A repeat report compares against the take it was made with: a new take makes it stale.
   rmSync(join(dir, "repeat.json"), { force: true });
   rmSync(join(dir, "repeat"), { recursive: true, force: true });
@@ -274,6 +294,104 @@ async function captureImport(scenario: Scenario, dir: string, key: string): Prom
     rmSync(tmp, { force: true });
     throw e;
   }
+}
+
+/** Where e2e's own agent-device process keeps its state: other test runs on this machine keep theirs. */
+const E2E_DRIVER_STATE = join(homedir(), ".cache", "app-launch-studio", "agent-device-e2e");
+
+/** Runs a scenario's e2e.com test and takes the recording and the step times from its report. */
+async function captureE2e(
+  scenario: Scenario,
+  dir: string,
+  key: string,
+  ctx: Pick<TakeContext, "config" | "device" | "locale" | "session">,
+): Promise<{ manifest: CaptureManifest; events: CaptureEvent[]; steps?: E2eSteps }> {
+  const spec = scenario.e2e as E2eSpec;
+  const base: CaptureManifest = {
+    schemaVersion: 1,
+    scenarioId: scenario.id,
+    status: "ok",
+    cacheKey: key,
+    capturedAt: new Date().toISOString(),
+    runner: "e2e",
+    recorder: "agent-device",
+    device: { udid: ctx.device.udid, name: ctx.device.name, runtime: ctx.device.runtime, ...(ctx.locale ? { locale: ctx.locale } : {}) },
+    file: "raw.mp4",
+  };
+  const failed = (error: string) => ({ manifest: { ...base, status: "failed" as const, error }, events: [] });
+  if (ctx.config.demo.reset) {
+    const r = await runCommand(ctx.config.demo.reset, ctx.device.udid);
+    if (r.code !== 0) return failed(describeFailure("reset", r, expandEnv(ctx.config.demo.reset.env).env));
+  }
+  // e2e drives the simulator through a session of its own, and a device has one session at a
+  // time: let go of the one this capture opened. Never one it did not open.
+  if (ctx.session.open) {
+    const [tool, ...flags] = ctx.config.capture.agentDevice.map((p) => p.replaceAll("{udid}", ctx.device.udid)) as [string, ...string[]];
+    await run([tool, ...flags, "close"], { timeoutMs: 30_000 });
+    ctx.session.open = false;
+  }
+  // A folder of its own: the project's last report stays as the developer left it.
+  const output = join(".e2e", "app-launch");
+  const reportPath = join(spec.cwd, output, "report.json");
+  rmSync(reportPath, { force: true });
+  const started = performance.now();
+  const r = await runCommand(
+    {
+      command: [join(spec.cwd, "node_modules", ".bin", "e2e"), "run", "--target", spec.target, "--device", ctx.device.udid, "--output", output, spec.test],
+      cwd: spec.cwd,
+      timeoutSeconds: spec.timeoutSeconds,
+      env: {
+        ...spec.env,
+        APP_BUNDLE_ID: ctx.config.demo.ios.bundleId,
+        E2E_TELEMETRY_DISABLED: "1",
+        E2E_UPDATE_CHECK_DISABLED: "1",
+        AGENT_DEVICE_STATE_DIR: E2E_DRIVER_STATE,
+      },
+    },
+    ctx.device.udid,
+  );
+  const command = { exitCode: r.code, timedOut: r.timedOut, durationSeconds: round2((performance.now() - started) / 1000) };
+  const values = expandEnv(spec.env).env;
+  if (r.timedOut) {
+    // Stopped mid-test, it may still hold the simulator: end its session (e2e names it so).
+    await run([join(spec.cwd, "node_modules", ".bin", "agent-device"), "close", "--session", `e2e-${spec.target}-0`], { timeoutMs: 30_000, env: { AGENT_DEVICE_STATE_DIR: E2E_DRIVER_STATE } });
+  }
+  if (r.error || r.timedOut || !existsSync(reportPath)) return failed(describeFailure("e2e test", r, values));
+  const tmp = join(dir, "raw.partial.mp4");
+  try {
+    const report = await Bun.file(reportPath).json();
+    const recorded = readRun(report).recording;
+    const results = join(spec.cwd, output, "results");
+    const gestures = join(results, dirname(dirname(recorded)), "video", "video.gesture-telemetry.json");
+    const run = readRun(report, existsSync(gestures) ? await Bun.file(gestures).json() : undefined);
+    copyFileSync(join(results, run.recording), tmp);
+    const manifest = await finishCapture(dir, tmp, scenario, { ...base, command });
+    renameSync(tmp, join(dir, "raw.mp4"));
+    return { manifest, events: run.events, steps: run.steps };
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    return failed(redactValues((e as Error).message, values));
+  }
+}
+
+type TakeContext = {
+  config: AppConfig;
+  device: SimDevice;
+  recorder: Recorder;
+  verifier?: Recorder;
+  locale?: string;
+  /** Whether this run has an agent-device session open on the simulator. */
+  session: { open: boolean };
+};
+
+/** Records one take of a scenario and writes its events, step names and manifest into `dir`. */
+async function recordTake(scenario: Scenario, dir: string, key: string, ctx: TakeContext): Promise<{ manifest: CaptureManifest; events: CaptureEvent[] }> {
+  if (scenario.runner !== "e2e") ctx.session.open = true;
+  const take = scenario.runner === "e2e" ? await captureE2e(scenario, dir, key, ctx) : await captureCommand(scenario, dir, key, ctx);
+  await writeJsonAtomic(join(dir, "events.json"), take.events);
+  if ("steps" in take && take.steps) await writeJsonAtomic(join(dir, "e2e.json"), take.steps);
+  await writeJsonAtomic(join(dir, "manifest.json"), take.manifest);
+  return take;
 }
 
 async function captureCommand(
@@ -463,6 +581,7 @@ export async function capture(
   let release: (() => void) | undefined;
   let build = "no-build";
   let locale: string | undefined;
+  const session = { open: false };
 
   try {
     if (needsDevice) {
@@ -470,6 +589,8 @@ export async function capture(
       if (scenarios.some((s) => s.runner === "scene") && !(isAbsolute(tool) ? existsSync(tool) : Bun.which(tool))) {
         return { ok: false, results, error: `scene scenarios run through agent-device, and "${tool}" was not found; set capture.agentDevice in app.yaml` };
       }
+      const notInstalled = scenarios.find((s) => s.e2e && !existsSync(join(s.e2e.cwd, "node_modules", ".bin", "e2e")));
+      if (notInstalled) return { ok: false, results, error: `scenario "${notInstalled.id}" runs an e2e.com test, and e2e is not installed in ${notInstalled.e2e?.cwd}: run npm install there` };
       if (scenarios.some((s) => s.scene?.steps.some((st) => st.action === "maestro")) && !Bun.which("maestro")) {
         return { ok: false, results, error: "a scene runs a Maestro flow, and maestro is not on PATH" };
       }
@@ -495,6 +616,7 @@ export async function capture(
       recorder = deps.recorder(config, device);
       verifier = deps.verifier(config, device);
       build = await buildIdentity(config.demo.ios.appPath);
+      session.open = Boolean((install && config.demo.ios.appPath) || config.demo.ios.appearance);
       if (install && config.demo.ios.appPath) await recorder.install?.(config.demo.ios.appPath);
       if (config.demo.ios.appearance) await recorder.setAppearance?.(config.demo.ios.appearance);
       if (config.demo.setup) {
@@ -523,7 +645,7 @@ export async function capture(
         key =
           scenario.runner === "import"
             ? cacheKey({ scenario, config, importHash: existsSync(scenario.file as string) ? await hashFile(scenario.file as string) : "missing" })
-            : cacheKey({ scenario, config, build, ...(device ? { device } : {}), ...(locale ? { locale } : {}), files: { ...sharedFiles, scenario: scenario.scene ? await sceneFileHashes(scenario.scene, config.configDir) : await argumentFileHashes(scenario.run) } });
+            : cacheKey({ scenario, config, build, ...(device ? { device } : {}), ...(locale ? { locale } : {}), files: { ...sharedFiles, scenario: scenario.scene ? await sceneFileHashes(scenario.scene, config.configDir) : scenario.e2e ? await e2eFileHashes(scenario.e2e) : await argumentFileHashes(scenario.run) } });
       } catch (e) {
         results.push({ id: scenario.id, status: "failed", dir, error: `could not compute the cache key: ${(e as Error).message}` });
         continue;
@@ -540,15 +662,14 @@ export async function capture(
           await writeJsonAtomic(join(dir, "manifest.json"), manifest);
           results.push({ id: scenario.id, status: "ok", dir });
         } else {
-          const { manifest, events } = await captureCommand(scenario, dir, key, {
+          const { manifest } = await recordTake(scenario, dir, key, {
             config,
             device: device as SimDevice,
             recorder: recorder as Recorder,
+            session,
             ...(verifier ? { verifier } : {}),
             ...(locale ? { locale } : {}),
           });
-          await writeJsonAtomic(join(dir, "events.json"), events);
-          await writeJsonAtomic(join(dir, "manifest.json"), manifest);
           results.push({ id: scenario.id, status: manifest.status, dir, ...(manifest.error ? { error: manifest.error } : {}) });
         }
       } catch (e) {
@@ -560,7 +681,7 @@ export async function capture(
         const scenario = scenarios.find((s) => s.id === result.id) as Scenario;
         if (scenario.runner === "import" || result.status === "failed") continue;
         try {
-          const report = await repeatTake(scenario, result.dir, { config, device: device as SimDevice, recorder: recorder as Recorder, ...(verifier ? { verifier } : {}), ...(locale ? { locale } : {}) });
+          const report = await repeatTake(scenario, result.dir, { config, device: device as SimDevice, recorder: recorder as Recorder, session, ...(verifier ? { verifier } : {}), ...(locale ? { locale } : {}) });
           result.repeat = { stable: report.stable, reasons: report.reasons };
         } catch (e) {
           result.repeat = { error: (e as Error).message };
@@ -586,16 +707,14 @@ export async function capture(
 async function repeatTake(
   scenario: Scenario,
   dir: string,
-  ctx: { config: AppConfig; device: SimDevice; recorder: Recorder; verifier?: Recorder; locale?: string },
+  ctx: TakeContext,
 ): Promise<RepeatReport> {
   const second = join(dir, "repeat");
   const reportPath = join(dir, "repeat.json");
   rmSync(second, { recursive: true, force: true });
   rmSync(reportPath, { force: true });
   mkdirSync(second, { recursive: true });
-  const { manifest, events } = await captureCommand(scenario, second, "repeat", ctx);
-  await writeJsonAtomic(join(second, "events.json"), events);
-  await writeJsonAtomic(join(second, "manifest.json"), manifest);
+  const { manifest, events } = await recordTake(scenario, second, "repeat", ctx);
   if (manifest.status !== "ok") {
     // A take that fails is itself a difference: doctor must not read an older, stable report.
     const error = `the second take failed: ${manifest.error}`;

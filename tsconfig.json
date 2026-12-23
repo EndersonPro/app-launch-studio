@@ -16,5 +16,6 @@
     "noEmit": true,
     "skipLibCheck": true
   },
-  "include": ["skills/**/*.ts", "tests/**/*.ts"]
+  "include": ["skills/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["node_modules", "skills/app-launch-studio/assets/e2e"]
 }

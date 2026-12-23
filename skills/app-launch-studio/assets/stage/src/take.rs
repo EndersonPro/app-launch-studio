@@ -1,3 +1,4 @@
+use crate::Area;
 use std::{collections::HashMap, path::Path as FsPath};
 
 /// A recording and what App Launch Studio knows about it. `film.ts new` writes it as
@@ -11,6 +12,7 @@ pub struct Take {
     frames: Vec<f64>,
     marks: HashMap<String, f64>,
     taps: Vec<(f64, Option<(f32, f32)>)>,
+    areas: HashMap<String, Area>,
 }
 
 impl Take {
@@ -36,6 +38,13 @@ impl Take {
                 Some((tap["t"].as_f64()?, point))
             })
             .collect();
+        // Only takes filmed by an e2e test have them.
+        let areas = v["areas"].as_object().into_iter().flatten()
+            .filter_map(|(name, a)| {
+                let side = |key: &str| a[key].as_f64().map(|n| n as f32);
+                Some((name.clone(), Area::new(side("x0")?, side("y0")?, side("x1")?, side("y1")?)))
+            })
+            .collect();
         Ok(Self {
             file: v["file"].as_str().ok_or("no file")?.to_owned(),
             width: number(&v, "width")? as f32,
@@ -43,6 +52,7 @@ impl Take {
             frames,
             marks,
             taps,
+            areas,
         })
     }
 
@@ -76,6 +86,15 @@ impl Take {
     /// Where tap `n` (from 1) touched, as fractions of the screen, when the recorder knew it.
     pub fn touched(&self, n: usize) -> Option<(f32, f32)> {
         self.taps.get(n.checked_sub(1)?)?.1
+    }
+
+    /// Where an element the test named (`film.area`) was on screen.
+    pub fn area(&self, name: &str) -> Result<Area, String> {
+        self.areas.get(name).copied().ok_or_else(|| {
+            let mut names: Vec<_> = self.areas.keys().cloned().collect();
+            names.sort();
+            format!("no area \"{name}\"; the test named: [{}]", names.join(", "))
+        })
     }
 
     /// The second to ask FFrames for so that it draws the frame on screen at `t`.

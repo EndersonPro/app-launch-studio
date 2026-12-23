@@ -15,7 +15,7 @@ describe("film helpers", () => {
 
   test("a take keeps the marks' times and the taps", () => {
     const take = takeFile("pay", { width: 1206, height: 2622, marks: { send: { t: 3.2, how: "matched", step: 1 } }, taps: [{ t: 3.2, x: 0.5, y: 0.9 }, { t: 4 }] }, [0, 3.2], { size: 9, mtimeMs: 1 });
-    expect(take).toEqual({ file: "pay.mp4", width: 1206, height: 2622, frames: [0, 3.2], marks: { send: 3.2 }, taps: [{ t: 3.2, x: 0.5, y: 0.9 }, { t: 4 }], source: { size: 9, mtimeMs: 1 } });
+    expect(take).toEqual({ file: "pay.mp4", width: 1206, height: 2622, frames: [0, 3.2], marks: { send: 3.2 }, taps: [{ t: 3.2, x: 0.5, y: 0.9 }, { t: 4 }], areas: {}, source: { size: 9, mtimeMs: 1 } });
     expect(() => takeFile("pay", { width: 1, height: 1, marks: {}, taps: [] }, [], { size: 0, mtimeMs: 0 })).toThrow("pay");
   });
 

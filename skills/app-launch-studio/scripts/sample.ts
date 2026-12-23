@@ -19,9 +19,10 @@ import { check } from "./concept.ts";
 import { canonicalJson, type Concept, loadConcepts, normalZooms, styleHash } from "./lib/concept.ts";
 import type { CaptureEvent } from "./capture.ts";
 import { type AppConfig, loadConfig, type Scenario } from "./lib/config.ts";
-import { alignSteps, captureMoments, type Mark, resolveMoments, stepTimings, type Tap } from "./lib/marks.ts";
+import { alignSteps, captureMoments, type Mark, resolveMoments, stepTimings, type Tap, pointScale } from "./lib/marks.ts";
 import { type CaptureInput, compose, ensureGsap, FORMATS, GSAP_SHA256, maxStillFor, sampleTimeline, zoomWarnings } from "./lib/compose.ts";
 import { probe } from "./lib/media.ts";
+import type { E2eSteps } from "./lib/e2e.ts";
 import { finish } from "./lib/output.ts";
 import { contactSheet, frameStrip, lint, render } from "./lib/render.ts";
 import { planSfx, sfxHash } from "./lib/sfx.ts";
@@ -52,7 +53,7 @@ interface CaptureManifestLite {
 }
 
 /** Capture inputs for every scenario a set of concepts uses; errors name what to capture. */
-export type LoadedCapture = CaptureInput & { cacheKey: string; stills: Interval[]; marks: Record<string, Mark>; taps: Tap[] };
+export type LoadedCapture = CaptureInput & { cacheKey: string; stills: Interval[]; marks: Record<string, Mark>; taps: Tap[]; areas?: Record<string, ScreenArea> };
 
 /** Bump when still or moment detection changes. */
 const STILL_DETECTION = 3;
@@ -84,29 +85,54 @@ export async function captureAnalysis(dir: string, file: string, cacheKey: strin
   return { stills, changes };
 }
 
+/** A named element's place on screen, as fractions of the recording from its top left. */
+export interface ScreenArea {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 /**
- * Marks and taps of a scene capture (lib/marks.ts), from its events.json and the picture.
+ * Marks, taps and areas of a scene or e2e capture (lib/marks.ts), from its events.json (plus
+ * e2e.json, what the test named) and the picture.
  * Writes marks.json, and marks.png (the frame at each mark, in marks.json order) when they
  * change, so a person or an agent can check them at a glance.
  */
-export async function captureMarks(dir: string, file: string, scenario: Scenario | undefined, changes: number[], video: { width: number; height: number }): Promise<{ marks: Record<string, Mark>; taps: Tap[] }> {
-  const steps = scenario?.scene?.steps;
-  if (!steps) return { marks: {}, taps: [] };
+export async function captureMarks(dir: string, file: string, scenario: Scenario | undefined, changes: number[], video: { width: number; height: number }): Promise<{ marks: Record<string, Mark>; taps: Tap[]; areas: Record<string, ScreenArea> }> {
+  const none = { marks: {}, taps: [], areas: {} };
+  let filmed: E2eSteps | undefined;
+  if (scenario?.runner === "e2e") {
+    try {
+      filmed = (await Bun.file(join(dir, "e2e.json")).json()) as E2eSteps;
+    } catch {
+      return none;
+    }
+  }
+  const scene = scenario?.scene?.steps;
+  const steps = scene ?? filmed?.steps;
+  if (!steps) return none;
   let events: CaptureEvent[];
   try {
     events = (await Bun.file(join(dir, "events.json")).json()) as CaptureEvent[];
   } catch {
-    return { marks: {}, taps: [] };
+    return none;
   }
   // tapAt knows its point from app.yaml (captures from before step.point events have none).
   const timings = stepTimings(events, steps.map((s) => s.action)).map((t) => {
-    const st = steps[t.index - 1];
+    const st = scene?.[t.index - 1];
     return !t.point && t.ok && st?.action === "tapAt" ? { ...t, point: { x: st.x, y: st.y } } : t;
   });
   const ready = events.find((e) => e.event === "record.ready")?.t ?? 0;
   const moments = alignSteps(timings, changes, -ready);
-  const found = captureMoments(moments, steps.map((s) => s.mark), video);
-  const record = { v: MOMENT_DETECTION, ...found };
+  const scale = pointScale(video.width, video.height);
+  const part = (n: number, of: number) => Math.round(Math.min(1, Math.max(0, (n * scale) / of)) * 10_000) / 10_000;
+  const areas = Object.fromEntries(
+    Object.entries(filmed?.areas ?? {}).map(([name, b]) => [name, { x0: part(b.x, video.width), y0: part(b.y, video.height), x1: part(b.x + b.width, video.width), y1: part(b.y + b.height, video.height) }]),
+  );
+  const moved = captureMoments(moments, steps.map((s) => s.mark), video);
+  const found = { ...moved, areas };
+  const record = { v: MOMENT_DETECTION, ...moved, ...(Object.keys(areas).length > 0 ? { areas } : {}) };
   const path = join(dir, "marks.json");
   let previous = "";
   try {

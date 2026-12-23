@@ -156,10 +156,23 @@ export function activeWindow(changes: number[], duration: number, leadIn: number
   };
 }
 
-/** Writes one PNG frame at `seconds`. */
+/**
+ * The time to seek to for the frame on screen at `seconds`. The simulator records a frame only
+ * when the picture changes, and a seek lands on the first frame at or after a time: on a still
+ * screen, that is the next screen.
+ */
+export async function shownAt(path: string, seconds: number): Promise<number> {
+  const r = await run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path], { timeoutMs: FFPROBE_TIMEOUT_MS });
+  const times = r.stdout.split("\n").map((l) => Number.parseFloat(l)).filter((t) => Number.isFinite(t));
+  const before = times.filter((t) => t <= seconds + 0.002);
+  return before.length > 0 ? Math.max(0, Math.max(...before) - 0.001) : seconds;
+}
+
+/** Writes one PNG: the frame on screen at `seconds`. */
 export async function extractFrame(path: string, seconds: number, out: string): Promise<void> {
   rmSync(out, { force: true });
-  const r = await run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(Math.max(0, seconds)), "-i", path, "-frames:v", "1", out], { timeoutMs: 60_000 });
+  const seek = await shownAt(path, seconds);
+  const r = await run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", String(Math.max(0, seek)), "-i", path, "-frames:v", "1", out], { timeoutMs: 60_000 });
   // ffmpeg can exit 0 and write nothing when the seek lands past the last frame.
   if (r.code !== 0 || !existsSync(out)) throw new Error(`could not extract a frame at ${seconds}s: ${r.stderr.trim() || "no frame there"}`);
 }

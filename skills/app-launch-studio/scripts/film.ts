@@ -54,7 +54,7 @@ async function newFilm(productionDir: string, name: string, scenarios: string[])
     if (!capture) continue;
     const probe = await run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", capture.file], { timeoutMs: 120_000 });
     if (probe.code !== 0) return { ok: false, errors: [`ffprobe could not read ${capture.file}`] };
-    const take = takeFile(id, { width: capture.width, height: capture.height, marks: capture.marks ?? {}, taps: capture.taps ?? [] }, frameTimes(probe.stdout), stamp(capture.file));
+    const take = takeFile(id, { width: capture.width, height: capture.height, marks: capture.marks ?? {}, taps: capture.taps ?? [], areas: capture.areas ?? {} }, frameTimes(probe.stdout), stamp(capture.file));
     await Bun.write(join(dir, "takes", `${id}.json`), `${JSON.stringify(take)}\n`);
     link(capture.file, join(media, take.file));
   }

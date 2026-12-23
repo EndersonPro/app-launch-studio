@@ -25,7 +25,7 @@ export function redactConfig(config: AppConfig): AppConfig {
   const demo: AppConfig["demo"] = {
     ...config.demo,
     scenarios: config.demo.scenarios.map((s) =>
-      s.run ? { ...s, run: { ...s.run, env: redactEnv(s.run.env) } } : s.scene ? { ...s, scene: { ...s.scene, env: redactEnv(s.scene.env) } } : s,
+      s.run ? { ...s, run: { ...s.run, env: redactEnv(s.run.env) } } : s.scene ? { ...s, scene: { ...s.scene, env: redactEnv(s.scene.env) } } : s.e2e ? { ...s, e2e: { ...s.e2e, env: redactEnv(s.e2e.env) } } : s,
     ),
   };
   for (const key of ["ready", "setup", "reset"] as const) {

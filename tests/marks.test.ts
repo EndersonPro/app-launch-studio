@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sceneKey } from "../skills/app-launch-studio/scripts/capture.ts";
@@ -267,6 +267,14 @@ concepts:
     const bad = parseConcepts(yaml("sella"), join(path, "..", "c.yaml"), config).errors.map((e) => `${e.path}: ${e.message}`).join("\n");
     expect(bad).toContain('zooms[0].at: "sella" is not a mark of cap (marks: escribe, envia)');
     expect(bad).toContain('sfx[0].at: "sella" is not a mark of cap');
+
+    // An e2e test names its marks itself: any name is fine until it films, then only those.
+    const e2e = { ...config, demo: { ...config.demo, scenarios: config.demo.scenarios.map((sc) => ({ ...sc, runner: "e2e" as const, scene: undefined as never })) } };
+    const messages = () => parseConcepts(yaml("sella"), join(path, "..", "c.yaml"), e2e).errors.map((e) => e.message).join("\n");
+    expect(messages()).toBe("");
+    mkdirSync(join(e2e.configDir, "captures", "cap"), { recursive: true });
+    writeFileSync(join(e2e.configDir, "captures", "cap", "e2e.json"), JSON.stringify({ v: 1, steps: [{ action: "tap", mark: "envia" }], areas: {} }));
+    expect(messages()).toContain('"sella" is not a mark of cap (marks: envia)');
     expect(parseConcepts(yaml('"1,5"'), join(path, "..", "c.yaml"), config).errors.map((e) => e.message).join()).toContain("expected seconds or a mark");
   });
 

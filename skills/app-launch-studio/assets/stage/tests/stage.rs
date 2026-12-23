@@ -5,7 +5,7 @@ use stage::{Area, Mix, Path, Shot, Take, rounded};
 const TAKE: &str = r#"{"file":"a.mp4","width":1206,"height":2622,
   "frames":[0,17.62,17.648333,17.885,17.9,18.098333,19.758333,19.765,20.648333,21.083],
   "marks":{"send":17.885,"draft-ready":18.1},
-  "taps":[{"t":17.885,"x":0.878,"y":0.564},{"t":19.758}]}"#;
+  "taps":[{"t":17.885,"x":0.878,"y":0.564},{"t":19.758}],"areas":{"row":{"x0":0.1,"y0":0.2,"x1":0.9,"y1":0.4}}}"#;
 
 fn take() -> Take {
     Take::parse(TAKE).unwrap()
@@ -88,6 +88,10 @@ fn areas_and_corners() {
     let a = Area::px(603., 1311., 1206., 2622., 1206., 2622.);
     assert_eq!(a, Area::new(0.5, 0.5, 1.0, 1.0));
     assert_eq!(a.center(), (0.75, 0.75));
+    assert_eq!(a.part(0.0, 0.0, 0.5, 1.0), Area::new(0.5, 0.5, 0.75, 1.0));
+    assert_eq!(take().area("row").unwrap(), Area::new(0.1, 0.2, 0.9, 0.4));
+    assert!(take().area("nope").unwrap_err().contains("row"));
+    assert!(Take::parse(&TAKE.replace("areas", "other")).is_ok());
     assert_eq!(rounded(2., 1., 0.).len(), 4);
     assert!(rounded(2., 1., 5.).iter().all(|p| p.x.abs() <= 1.0001 && p.y.abs() <= 0.5001));
     let mut scene = fframes::three_d::Scene::new();

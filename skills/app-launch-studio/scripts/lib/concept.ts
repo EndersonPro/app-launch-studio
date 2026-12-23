@@ -442,12 +442,23 @@ export function parseConcepts(text: string, path: string, config?: AppConfig): {
   const windows = config ? captureWindows(config.configDir, [...scenarioIds]) : {};
   // Marks each scene declares (app.yaml steps[].mark): a concept may only name those.
   const sceneMarks = new Map((config?.demo.scenarios ?? []).map((s) => [s.id, (s.scene?.steps ?? []).map((st) => st.mark).filter((m): m is string => !!m)]));
+  // An e2e test names its own marks: they are known once it has filmed.
+  const notFilmed = new Set<string>();
+  for (const s of config?.demo.scenarios ?? []) {
+    if (s.runner !== "e2e" || !config) continue;
+    try {
+      const filmed = JSON.parse(readFileSync(join(config.configDir, "captures", s.id, "e2e.json"), "utf8")) as { steps: { mark?: string }[] };
+      sceneMarks.set(s.id, filmed.steps.map((st) => st.mark).filter((m): m is string => !!m));
+    } catch {
+      notFilmed.add(s.id);
+    }
+  }
   const unknownMark = (ref: MomentRef, scenario: string): string | null => {
     const name = markName(ref);
     if (name === null || !config) return null;
     const known = sceneMarks.get(scenario) ?? [];
-    if (known.includes(name)) return null;
-    return known.length ? `"${name}" is not a mark of ${scenario} (marks: ${known.join(", ")})` : `${scenario} has no marks: add mark: ${name} to the step in app.yaml, or use seconds`;
+    if (known.includes(name) || notFilmed.has(scenario)) return null;
+    return known.length ? `"${name}" is not a mark of ${scenario} (marks: ${known.join(", ")})` : `${scenario} has no marks: add mark: ${name} to the step in app.yaml (or film.mark in the e2e test), or use seconds`;
   };
   const forbidden: { re: RegExp; reason: string; pattern: string }[] = [];
   (raw.copyRules?.forbidden ?? []).forEach((rule, i) => {

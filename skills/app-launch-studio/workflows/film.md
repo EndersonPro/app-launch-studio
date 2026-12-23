@@ -49,7 +49,8 @@ moments and leaves `src/` alone.
 
 ## Camera and picture
 
-- Areas are fractions of the recording. Measure them on a full-size frame of the moment they
+- Areas come by name from an e2e test (`take.area("row")`, see [e2e](e2e.md)). Without one, they are
+  fractions of the recording: measure them on a full-size frame of the moment they
   rise (`Area::px` takes pixels); a layout that moves between two taps needs its own areas.
 - `card` needs the app's own paper colour for the place it leaves. `block` needs the side
   colour; give it the swatch's, and light the faces the camera sees.
@@ -72,6 +73,5 @@ moments and leaves `src/` alone.
 ## Limits
 
 Portrait is what has been proven. For another format, set the film's `WIDTH` and `HEIGHT` and
-reframe the camera path and text; they do not adapt alone. Element positions are measured by
-hand. FFrames is MIT; the film links FFmpeg and x264 (GPL) on this machine, which matters only
+reframe the camera path and text; they do not adapt alone. FFrames is MIT; the film links FFmpeg and x264 (GPL) on this machine, which matters only
 if someone distributes the compiled program, not for the video.

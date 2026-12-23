@@ -16,6 +16,7 @@
 import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import type { E2eSpec } from "./e2e.ts";
 import { isPaidProviderKey } from "./env.ts";
 import { MARK_NAME } from "./marks.ts";
 import { type SceneSpec, type SceneStep, STEP_ACTIONS, type StepAction } from "./scene.ts";
@@ -134,6 +135,10 @@ export const APP_CONFIG_SPEC: Spec = {
                   if: { properties: { runner: { const: "import" } }, required: ["runner"] },
                   then: { required: ["file"], not: { anyOf: [{ required: ["command"] }, { required: ["cwd"] }, { required: ["env"] }, { required: ["steps"] }] } },
                 },
+                {
+                  if: { properties: { runner: { const: "e2e" } }, required: ["runner"] },
+                  then: { required: ["test"], not: { anyOf: [{ required: ["command"] }, { required: ["file"] }, { required: ["steps"] }, { required: ["verify"] }] } },
+                },
               ],
             },
             properties: {
@@ -142,10 +147,11 @@ export const APP_CONFIG_SPEC: Spec = {
               benefit: { kind: "string", minLength: 1, description: "What the user gets, in plain words." },
               runner: {
                 kind: "string",
-                enum: ["command", "import", "scene"],
-                description: "command: run `command` while recording. scene: run `steps` (agent-device and Maestro) while recording, typing at a human pace. import: use an existing recording (`file`).",
+                enum: ["command", "import", "scene", "e2e"],
+                description: "command: run `command` while recording. scene: run `steps` (agent-device and Maestro) while recording, typing at a human pace. import: use an existing recording (`file`). e2e: run an e2e.com test (`test`) that records its own film.",
               },
               ...commandFields,
+              timeoutSeconds: { kind: "number", min: 1, max: 3600, description: "The scenario is stopped (with everything it started) after this. Default 60; 300 for runner e2e, whose test also does the off-camera part." },
               steps: {
                 kind: "array",
                 minItems: 1,
@@ -177,6 +183,8 @@ export const APP_CONFIG_SPEC: Spec = {
                   },
                 },
               },
+              test: { kind: "string", minLength: 1, description: "runner: e2e — test file inside the e2e.com project (`cwd`, by default the e2e folder next to app.yaml). It films one part with film.record." },
+              target: { kind: "string", minLength: 1, description: "runner: e2e — target name in e2e.config.ts. Default ios." },
               file: { kind: "string", minLength: 1, description: "runner: import — MP4/MOV to use as the capture." },
               expected: { kind: "string", minLength: 1, description: "Visible end state, for review." },
               verify: {
@@ -324,11 +332,13 @@ export interface Scenario {
   id: string;
   description: string;
   benefit: string;
-  runner: "command" | "import" | "scene";
+  runner: "command" | "import" | "scene" | "e2e";
   /** Present when runner is "command". */
   run?: CommandSpec;
   /** Present when runner is "scene". */
   scene?: SceneSpec;
+  /** Present when runner is "e2e". */
+  e2e?: E2eSpec;
   /** Absolute; present when runner is "import". */
   file?: string;
   expected?: string;
@@ -414,7 +424,7 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
   const command = (spec: Raw, path: string): CommandSpec => {
     const cwd = spec.cwd ? at(spec.cwd) : root;
     if (!isDir(cwd)) errors.push({ path: `${path}.cwd`, message: `not a directory: ${cwd}` });
-    return { command: [...spec.command], cwd, timeoutSeconds: spec.timeoutSeconds, env: checkEnv(spec.env ?? {}, `${path}.env`, errors) };
+    return { command: [...spec.command], cwd, timeoutSeconds: spec.timeoutSeconds ?? 60, env: checkEnv(spec.env ?? {}, `${path}.env`, errors) };
   };
   const optionalCommand = (spec: Raw | undefined, path: string) => (spec ? command(spec, path) : undefined);
 
@@ -451,7 +461,21 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
       ...(s.verify ? { verifySelector: s.verify.selector } : {}),
     };
     if (s.runner !== "scene" && s.steps !== undefined) errors.push({ path: `${path}.steps`, message: "only applies to runner scene" });
-    if (s.runner === "command") {
+    if (s.runner !== "e2e") {
+      for (const field of ["test", "target"]) if (s[field] !== undefined) errors.push({ path: `${path}.${field}`, message: "only applies to runner e2e" });
+    }
+    if (s.runner === "e2e") {
+      for (const field of ["command", "file", "verify"]) if (s[field] !== undefined) errors.push({ path: `${path}.${field}`, message: field === "verify" ? "a test checks its own end state: use expect in it" : `runner e2e uses test, not ${field}` });
+      const cwd = s.cwd ? at(s.cwd) : join(configDir, "e2e");
+      if (!isDir(cwd)) errors.push({ path: `${path}.cwd`, message: `no e2e project at ${cwd}` });
+      if (!s.test) errors.push({ path: `${path}.test`, message: "is required when runner is e2e" });
+      else {
+        const file = resolve(cwd, s.test);
+        if (!inside(file, cwd)) errors.push({ path: `${path}.test`, message: "must be inside the e2e project" });
+        else if (isDir(cwd) && !(existsSync(file) && statSync(file).isFile())) errors.push({ path: `${path}.test`, message: `not a test file: ${file}` });
+        scenario.e2e = { cwd, test: relative(cwd, file), target: s.target ?? "ios", timeoutSeconds: s.timeoutSeconds ?? 300, env: checkEnv(s.env ?? {}, `${path}.env`, errors) };
+      }
+    } else if (s.runner === "command") {
       if (!s.command) errors.push({ path: `${path}.command`, message: "is required when runner is command" });
       else scenario.run = command(s, path);
       if (s.file) errors.push({ path: `${path}.file`, message: "only applies to runner import" });
@@ -462,7 +486,7 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
       else {
         const cwd = s.cwd ? at(s.cwd) : root;
         if (!isDir(cwd)) errors.push({ path: `${path}.cwd`, message: `not a directory: ${cwd}` });
-        scenario.scene = { steps: sceneSteps(s.steps as Raw[], `${path}.steps`, at, errors), cwd, timeoutSeconds: s.timeoutSeconds, env: checkEnv(s.env ?? {}, `${path}.env`, errors) };
+        scenario.scene = { steps: sceneSteps(s.steps as Raw[], `${path}.steps`, at, errors), cwd, timeoutSeconds: s.timeoutSeconds ?? 60, env: checkEnv(s.env ?? {}, `${path}.env`, errors) };
       }
     } else {
       if (!s.file) errors.push({ path: `${path}.file`, message: "is required when runner is import" });
