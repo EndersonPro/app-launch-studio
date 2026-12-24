@@ -67,6 +67,10 @@ moments and leaves `src/` alone.
 - [ ] Text never touches the phone; every line stays on long enough to read.
 - [ ] No side of a block is black, no shadow is cut by a straight edge.
 - [ ] Every claim and call to action is in `PRODUCT.md`. A store is named only if the app is in it.
+- [ ] The closing card shows the app's store icon (the file the app ships, rounded as the store
+      does) and its full store name, long enough to recognise it in a search.
+- [ ] Lines, waves and marks taken from the app's UI stay flat, in its own accent; only the phone,
+      its pieces and the camera are 3D, unless the owner asks otherwise.
 - [ ] Loudness near -14 LUFS with music (run the `program` that `render` reports with `audio analyze`, from the film's folder), true peak under -1 dBTP.
 - [ ] The owner has watched it: stills do not show whether the motion feels right.
 
