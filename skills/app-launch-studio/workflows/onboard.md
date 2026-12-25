@@ -47,7 +47,8 @@ bun scripts/init.ts <app-root>
 ```
 
 It writes a valid `app.yaml` with the name, bundle id, icon, language and build it found, and
-`confirm` lists what it guessed. This is all a file needs; the rest of the format is in
+`confirm` lists what it guessed or did not find: complete those by hand, from the README or the owner.
+Without an iOS project in the repo, pass `--bundle-id <id>`. This is all a file needs; the rest of the format is in
 `assets/schemas/app.schema.json`:
 
 ```yaml
@@ -160,7 +161,8 @@ demo:
     `'["xcodebuild","test-without-building","-scheme","MyApp","-only-testing:MyAppUITests/ShareTests/testShare"]'`.
   - A Maestro flow written for Android needs an iOS copy (below).
 - **A recording that already exists:** `add <app-root> --import <video>=<benefit>`. Keep it outside
-  `captures/`. Its moments are named `change1`, `change2`... by when the screen changes; it has no
+  `captures/`. It is described by its file name: write a better `description` in `app.yaml`. Capture it
+  without `--repeat`, which only applies to what capture records. Its moments are named `change1`, `change2`... by when the screen changes; it has no
   taps or repeat check, so the owner confirms it shows demo data.
 - Record with `bun scripts/capture.ts <app-root> --scenario <id> --repeat`, look at `start.png`
   and `end.png`, and go on to [film](film.md).

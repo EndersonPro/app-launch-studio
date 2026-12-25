@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Delivered, DESTINATIONS, deliveryProblems, filmSize, isDestination, parseDelivered, storeSourceProblems } from "../skills/app-launch-studio/scripts/lib/destinations.ts";
+import { type Delivered, DESTINATIONS, deliveryProblems, filmSize, isDestination, parseDelivered, pictureProblems, sizeProblems, storeSourceProblems } from "../skills/app-launch-studio/scripts/lib/destinations.ts";
 import { contrastProblem, engineProblems, lines, looks, textProblems, type TextReport } from "../skills/app-launch-studio/scripts/lib/texts.ts";
 
 const good: Delivered = {
@@ -51,6 +51,24 @@ describe("destinations", () => {
     expect(storeSourceProblems(["a", "let phone = Phone::new(&mut scene, 2.0, look);"])).toHaveLength(1);
   });
 
+  test("a store preview's own helpers and comments are not a phone; one behind an address is", () => {
+    expect(storeSourceProblems(["/* no Phone::new\n here */ {self.card(t)}"])).toEqual([]);
+    expect(storeSourceProblems(['xmlns="http://www.w3.org/2000/svg"> {Phone::new()}'])).toHaveLength(1);
+  });
+
+  test("a film drawn at another size than its destination's is found, and what --from leaves behind", () => {
+    const feed = { width: 1080, height: 1350 };
+    expect(sizeProblems(feed, { ...feed, canvas: [1080, 1350] }, ["project(p, 1080., 1350.) // was 1920"])).toEqual([]);
+    expect(whats(sizeProblems(feed, { width: 1080, height: 1920, canvas: [1080, 1920] }, []))).toContain("1080x1350");
+    expect(whats(sizeProblems(feed, { ...feed, canvas: [1080, 1920] }, []))).toContain("squashed");
+    expect(sizeProblems(feed, { ...feed, canvas: [1080, 1350] }, ["\ncamera.project(p, 1080., 1920.)", 'id="11920" fill="#1920ab" M 11.1920'])).toMatchObject([{ level: "warning", what: expect.stringContaining("line 2)") }]);
+  });
+
+  test("a picture the film names must be in media/", () => {
+    const source = ['<image href="icon.png" /> ctx.get_image("bill.jpg") <image href={image.href()} /> // href="old.png"'];
+    expect(pictureProblems(source, ["icon.png"])).toMatchObject([{ level: "error", what: expect.stringContaining("bill.jpg") }]);
+  });
+
   test("reads ffprobe, and a file without sound", () => {
     const json = JSON.stringify({ streams: [{ codec_type: "video", codec_name: "h264", profile: "High", level: 40, pix_fmt: "yuv420p", color_space: "bt709", r_frame_rate: "30/1", bit_rate: "10500000" }], format: { duration: "20.0", size: "100" } });
     expect(parseDelivered(json)).toMatchObject({ seconds: 20, fps: 30, audio: null, video: { matrix: "bt709", primaries: "unknown", bitrate: 10_500_000 } });
@@ -62,7 +80,7 @@ describe("the film's text", () => {
   type Text = TextReport["frames"][number]["texts"][number];
   /** A text from `from` to `to`; before and after there is none. */
   const film = (seconds: number, ...texts: (Partial<Text> & { from: number; to: number })[]): TextReport => ({
-    seconds, width: 1080, height: 1920,
+    seconds, width: 1080, height: 1920, canvas: [1080, 1920],
     frames: Array.from({ length: Math.round(seconds * 10) }, (_, i) => i / 10).map((t) => ({
       t,
       texts: texts.filter((x) => t >= x.from - 1e-6 && t < x.to - 1e-6).map(({ from: _f, to: _t, ...x }) => ({ text: "Hola", size: 90, box: [200, 600, 700, 700], shown: 1, opacity: 1, color: [255, 255, 255], ...x }) as Text),
@@ -106,9 +124,37 @@ describe("the film's text", () => {
     const [look] = looks(film(4, { from: 1, to: 3 }));
     expect(look).toMatchObject({ t: 2, box: [200, 620, 700, 680] });
     const ground = (r: number, g: number, b: number) => new Uint8Array(Array.from({ length: 100 }, (_, i) => (i < 30 ? [255, 255, 255] : [r, g, b])).flat());
-    expect(contrastProblem(look!.line, ground(21, 24, 28))).toBeNull();
-    expect(contrastProblem(look!.line, ground(240, 240, 240))).toMatchObject({ level: "error" });
-    expect(contrastProblem(look!.line, ground(160, 160, 160))).toMatchObject({ level: "warning" });
+    expect(contrastProblem(look!.line, ground(21, 24, 28), 10)).toBeNull();
+    expect(contrastProblem(look!.line, ground(240, 240, 240), 10)).toMatchObject({ level: "error" });
+    expect(contrastProblem(look!.line, ground(160, 160, 160), 10)).toMatchObject({ level: "warning" });
+  });
+
+  test("the heaviest letters do not hide the ground they stand on", () => {
+    const [look] = looks(film(4, { from: 1, to: 3 }));
+    const mostly = new Uint8Array(Array.from({ length: 100 }, (_, i) => (i < 85 ? [255, 255, 255] : [0, 0, 0])).flat());
+    expect(contrastProblem(look!.line, mostly, 10)).toBeNull();
+    expect(contrastProblem(look!.line, new Uint8Array(300).fill(255), 10)).toMatchObject({ level: "error" });
+  });
+
+  test("a line that runs onto something of its own colour is found", () => {
+    const [look] = looks(film(4, { from: 1, to: 3 }));
+    // 100 x 10: stripes of letters on a dark ground, and the last fifth on white.
+    const row = Array.from({ length: 100 }, (_, x) => (x >= 80 || x % 4 === 0 ? [255, 255, 255] : [20, 20, 20])).flat();
+    expect(contrastProblem(look!.line, new Uint8Array(Array.from({ length: 10 }, () => row).flat()), 100)).toMatchObject({ level: "error", what: expect.stringContaining("part of it") });
+  });
+
+  test("a line is judged where it stops, not along its way in", () => {
+    const report = film(3, { from: 0, to: 3 });
+    report.frames.slice(0, 5).forEach((f, i) => (f.texts[0]!.box = [200 - 150 * (5 - i), 600, 700 - 150 * (5 - i), 700]));
+    expect(lines(report)).toMatchObject([{ from: 0.6, box: [200, 600, 700, 700] }]);
+    expect(textProblems(report, safe, "error")).toEqual([]);
+  });
+
+  test("typing and counting are one line", () => {
+    const typed = film(4, ...Array.from("Pay Ana back", (_, i) => ({ from: i / 10, to: i === 11 ? 4 : (i + 1) / 10, text: "Pay Ana back".slice(0, i + 1) })));
+    expect(lines(typed).map((l) => l.text)).toEqual(["Pay Ana back"]);
+    const counted = film(3, { from: 0, to: 0.2, text: "$ 1.200" }, { from: 0.2, to: 0.4, text: "$ 34.000" }, { from: 0.4, to: 3, text: "$ 540.000" });
+    expect(lines(counted).map((l) => l.text)).toEqual(["$ 540.000"]);
   });
 
   test("a line that slides through where another one was does not overlap it", () => {

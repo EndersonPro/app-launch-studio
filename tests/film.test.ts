@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, takeFile } from "../skills/app-launch-studio/scripts/lib/film.ts";
@@ -87,22 +87,28 @@ describe("film.ts", () => {
     expect(readlinkSync(join(film, "media", "pay.mp4"))).toBe(raw);
     const main = join(film, "src", "main.rs");
     expect(readFileSync(main, "utf8")).toContain('"pay"');
-    expect(readFileSync(main, "utf8")).not.toMatch(/SCENARIO_ID|FILM_WIDTH|FILM_HEIGHT/);
+    expect(readFileSync(main, "utf8")).not.toMatch(/SCENARIO_ID|FILM_/);
     expect(readFileSync(main, "utf8")).toContain("const HEIGHT: usize = 1920;");
     expect(readlinkSync(join(film, "media", "icon.png"))).toBe(join(app, "icon.png"));
     expect(existsSync(join(film, "Cargo.lock"))).toBe(true);
 
     // The same film elsewhere: its direction and files at another size, to reframe.
     writeFileSync(join(film, "media", "Brand.ttf"), "font");
+    // An icon of the film's own, not a link to the app's.
+    unlinkSync(join(film, "media", "icon.png"));
+    writeFileSync(join(film, "media", "icon.png"), "mine");
     const web = cli("new", production, "demo-web", "--for", "web", "--from", film);
     expect(web).toMatchObject({ code: 0, out: { created: true, for: "web", scenarios: ["pay"] } });
     expect(readFileSync(join(web.out.film, "src", "main.rs"), "utf8")).toMatch(/WIDTH: usize = 1920;\s+const HEIGHT: usize = 1080;/);
     expect(readFileSync(join(web.out.film, "media", "Brand.ttf"), "utf8")).toBe("font");
     expect(readlinkSync(join(web.out.film, "media", "pay.mp4"))).toBe(raw);
+    expect(readFileSync(join(web.out.film, "media", "icon.png"), "utf8")).toBe("mine");
+    expect(readFileSync(join(film, "media", "icon.png"), "utf8")).toBe("mine");
     expect(cli("new", production, "demo-web", "--for", "ad").out.errors?.[0]).toContain("not for ad");
     expect(cli("new", production, "demo-store", "--for", "app-store", "--from", film).code).toBe(2);
     const store = cli("new", production, "demo-store", "--for", "app-store", "--scenario", "pay");
-    expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).toMatch(/WIDTH: usize = 886;/);
+    expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).toMatch(/WIDTH: usize = 886;[\s\S]*slice/);
+    expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).not.toContain("FILM_");
     expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).not.toContain("three_d");
 
     // The owner's approval belongs to one video: another render is a draft again.

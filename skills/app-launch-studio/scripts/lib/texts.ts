@@ -18,6 +18,8 @@ export interface TextReport {
   seconds: number;
   width: number;
   height: number;
+  /** Size of the SVG the film draws. */
+  canvas: [number, number];
   frames: { t: number; texts: { text: string; size: number; box: Box; shown: number; opacity: number; color: Rgb | null }[] }[];
 }
 
@@ -40,11 +42,37 @@ const NOTICE_SECONDS = 0.3;
 /** Of the film's short side: about 10 pt on a phone. */
 const SMALLEST = 0.026;
 
+type Text = TextReport["frames"][number]["texts"][number];
+
+/** Whole, opaque and standing still: what a viewer can read. */
+function readable(report: TextReport): Set<Text> {
+  const out = new Set<Text>();
+  const still = Math.min(report.width, report.height) * 0.02;
+  report.frames.forEach((frame, i) => {
+    for (const t of frame.texts) {
+      if (t.shown < 0.97 || t.opacity < 0.9) continue;
+      // Against the sample before; the first one, against the next.
+      const same = (n: number) => report.frames[n]?.texts.filter((o) => o.text === t.text) ?? [];
+      const other = same(i - 1).length > 0 ? same(i - 1) : same(i + 1);
+      if (other.length === 0 || other.some((o) => Math.hypot(o.box[0] - t.box[0], o.box[1] - t.box[1]) <= still)) out.add(t);
+    }
+  });
+  return out;
+}
+
+/** Text that is being typed, or a number that counts: one line, not one per letter. */
+function grew(before: Line, now: Text): boolean {
+  const stays = Math.abs(before.box[1] - now.box[1]) < 3 && Math.abs(before.box[0] - now.box[0]) < 3;
+  const shape = (s: string) => s.replace(/\d[\d.,\s]*/g, "0");
+  return stays && (now.text.startsWith(before.text) || (/\d/.test(now.text) && shape(now.text) === shape(before.text)));
+}
+
 /** The texts that settle on screen, in order. A line that never settles comes out with from = to. */
 export function lines(report: TextReport): Line[] {
   const step = report.frames[1] ? report.frames[1].t - report.frames[0]!.t : 0.1;
   const open = new Map<string, Line & { last: number }>();
   const done: Line[] = [];
+  const read = readable(report);
   const close = (key: string) => {
     const line = open.get(key);
     if (line) done.push({ text: line.text, from: round(line.from), to: round(line.to), size: Math.round(line.size), box: line.box.map(Math.round) as Box, color: line.color });
@@ -57,13 +85,21 @@ export function lines(report: TextReport): Line[] {
       const n = (seen.get(t.text) ?? 0) + 1;
       seen.set(t.text, n);
       const key = `${n}|${t.text}`;
-      const line = open.get(key);
+      let line = open.get(key);
       if (!line) {
-        open.set(key, { text: t.text, from: frame.t, to: readable(t) ? frame.t + step : frame.t, size: t.size, box: t.box, color: t.color, last: frame.t });
+        const typed = [...open].find(([k, l]) => l.last < frame.t && !frame.texts.some((o) => o.text === l.text) && k.startsWith(`${n}|`) && grew(l, t));
+        if (typed) {
+          open.delete(typed[0]);
+          line = { ...typed[1], text: t.text };
+          open.set(key, line);
+        }
+      }
+      if (!line) {
+        open.set(key, { text: t.text, from: frame.t, to: read.has(t) ? frame.t + step : frame.t, size: t.size, box: t.box, color: t.color, last: frame.t });
         continue;
       }
       line.last = frame.t;
-      if (!readable(t)) continue;
+      if (!read.has(t)) continue;
       if (line.to <= line.from) {
         Object.assign(line, { from: frame.t, box: t.box, size: t.size, color: t.color });
       } else {
@@ -110,9 +146,10 @@ export function textProblems(report: TextReport, safe: Safe, safeLevel: Problem[
   }
 
   // Frame by frame: two lines that slide in together only seem to cross when their paths are added up.
+  const read = readable(report);
   const crossed = new Map<string, { from: number; frames: number }>();
   for (const frame of report.frames) {
-    const there = frame.texts.filter(readable);
+    const there = frame.texts.filter((t) => read.has(t));
     for (const [i, a] of there.entries()) {
       for (const b of there.slice(i + 1)) {
         const [p, q] = [letters(a.box), letters(b.box)];
@@ -132,27 +169,44 @@ const LOWEST_CONTRAST = 3;
 
 /** Where to look at each line: the middle of its time, where it was then. */
 export function looks(report: TextReport): { line: Line; t: number; box: Box }[] {
+  const read = readable(report);
   return lines(report).flatMap((line) => {
     if (line.to <= line.from || !line.color) return [];
     const middle = (line.from + line.to) / 2;
-    const near = report.frames.filter((f) => f.texts.some((t) => t.text === line.text && readable(t))).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
-    const there = near?.texts.find((t) => t.text === line.text && readable(t));
+    const near = report.frames.filter((f) => f.texts.some((t) => t.text === line.text && read.has(t))).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
+    const there = near?.texts.find((t) => t.text === line.text && read.has(t));
     return near && there ? [{ line, t: near.t, box: letters(there.box) }] : [];
   });
 }
 
-/** `pixels` is the picture (rgb24) under and around the letters: most of it is the ground. */
-export function contrastProblem(line: Line, pixels: Uint8Array): Problem | null {
-  if (!line.color || pixels.length < 3) return null;
+/**
+ * `pixels` is the picture (rgb24, `width` across) where the letters are. What is not their colour is the
+ * ground. Judged whole and then piece by piece: a line may run onto something of its own colour.
+ */
+export function contrastProblem(line: Line, pixels: Uint8Array, width: number): Problem | null {
+  const height = Math.floor(pixels.length / 3 / width);
+  if (!line.color || height < 1) return null;
   const own = luminance(line.color);
-  const ratios: number[] = [];
-  for (let i = 0; i + 2 < pixels.length; i += 3) {
-    const l = luminance([pixels[i]!, pixels[i + 1]!, pixels[i + 2]!]);
-    ratios.push((Math.max(l, own) + 0.05) / (Math.min(l, own) + 0.05));
+  const ratios = Float32Array.from({ length: width * height }, (_, i) => {
+    const l = luminance([pixels[i * 3]!, pixels[i * 3 + 1]!, pixels[i * 3 + 2]!]);
+    return (Math.max(l, own) + 0.05) / (Math.min(l, own) + 0.05);
+  });
+  const between = (from: number, to: number): number => {
+    const all = ratios.filter((_, i) => i % width >= from && i % width < to);
+    // The heaviest letters leave a tenth of their box free: with less, the ground is their colour.
+    const ground = all.filter((r) => r > 1.15).sort();
+    return ground.length < all.length * 0.05 ? 1 : ground[Math.floor(ground.length / 2)]!;
+  };
+  const say = (ratio: number, where: string): Problem => ({ level: ratio < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind ${where}: contrast ${round(ratio)}, and it needs ${LOWEST_CONTRAST}` });
+  const whole = between(0, width);
+  if (whole < LOWEST_CONTRAST) return say(whole, "it");
+  // Wide enough to hold more than one stroke of a letter.
+  const piece = Math.max(8, Math.round(height * 0.8));
+  for (let from = 0; from + piece <= width; from += Math.max(4, Math.floor(piece / 2))) {
+    const ratio = between(from, from + piece);
+    if (ratio < 2) return say(ratio, `part of it (from ${Math.round((from / width) * 100)} % of its width)`);
   }
-  const ratio = ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)]!;
-  if (ratio >= LOWEST_CONTRAST) return null;
-  return { level: ratio < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind it: contrast ${round(ratio)}, and it needs ${LOWEST_CONTRAST}` };
+  return null;
 }
 
 function luminance(c: Rgb): number {
@@ -174,10 +228,6 @@ export function engineProblems(json: string): Problem[] {
       ? { level: "error", what: `${message} Its text is missing from the film (from ${round(first_seconds)} s): copy the font's .ttf or .otf into media/, and use the family name inside it` }
       : { level: severity === "error" ? "error" : "warning", what: `${message} (${round(first_seconds)} s)` },
   );
-}
-
-function readable(t: { shown: number; opacity: number }): boolean {
-  return t.shown >= 0.97 && t.opacity >= 0.9;
 }
 
 function letters([x0, y0, x1, y1]: Box): Box {

@@ -376,6 +376,9 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
   const size = (p: string) => pngWidth(join(root, p));
   const largest = icons.map((p) => ({ p, w: size(p) })).sort((a, b) => b.w - a.w || Number(isMain(b.p)) - Number(isMain(a.p)))[0];
   if (!out.icon && largest && largest.w > 0) out.icon = { value: largest.p, source: largest.p };
+  // No icon set: a picture named as the icon, as large as a store asks.
+  const loose = files.filter((p) => /(^|[/_-])(app[-_]?icon|icon[-_]?app|icon)\.png$/i.test(p)).map((p) => ({ p, w: size(p) })).filter((i) => i.w >= 512).sort((a, b) => b.w - a.w)[0];
+  if (!out.icon && loose) out.icon = { value: loose.p, source: loose.p };
   return out;
 }
 

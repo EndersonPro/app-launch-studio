@@ -35,8 +35,8 @@ impl Video for Film {
         let t = frame.seconds();
         let screen = self.play.flat(&frame, ctx, t);
         fframes::svgr!(<svg xmlns="http://www.w3.org/2000/svg" width={Self::WIDTH} height={Self::HEIGHT}>
-            // The recording is a few pixels taller than Apple's frame: it fills it, centred.
-            {screen.map(|s| fframes::svgr!(<image href={s.href()} x="0" y="0" width={Self::WIDTH} height={Self::HEIGHT} preserveAspectRatio="xMidYMid slice" />)).unwrap_or_default()}
+            // FILM_FIT
+            {screen.map(|s| fframes::svgr!(<image href={s.href()} x="0" y="0" width={Self::WIDTH} height={Self::HEIGHT} preserveAspectRatio="FILM_SLICE" />)).unwrap_or_default()}
         </svg>)
     }
 }

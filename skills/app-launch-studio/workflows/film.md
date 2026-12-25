@@ -35,10 +35,16 @@ see. `film.ts new --for` takes one, and `check` and `render` hold the film to it
 
 One idea, several places: direct the most important one, get it approved, then
 `film.ts new <production-dir> <name>-web --for web --from <film-dir>` starts the next from it with the
-size changed. **Reframe it, do not crop it**: the camera path, every text position, `camera.project(..,
-WIDTH, HEIGHT)` and the closing card. In landscape, aim the camera to the left of the phone
+size changed. Without the owner at hand, make them all drafts. **Reframe it, do not crop it**: the camera
+path, every text position and the closing card. Write sizes as `Self::WIDTH` and `Self::HEIGHT` in the
+`<svg>`, its rects and `camera.project`: a number left over cuts the picture, and `check` points at it. In landscape, aim the camera to the left of the phone
 (`target.x` about -0.5) so that the phone stands on the right. In an ad, aim it at what is touched: the
-bottom third of the picture is covered. Then `check` until it has no errors.
+bottom third of the picture is covered. `frame` leaves its stills with that part greyed out in
+`out/covered/`: try the camera there. Then `check` until it has no errors.
+
+**An older film** has a `main()` of its own that loads the media and sets the encoder. Replace that
+ending with the one of `assets/stage/starter.rs` (`stage::run(&film, folder, sound)`), name its audio track
+`"mix"`, and drop the imports that are left over. The rest stays as it is.
 
 ## Steps
 
@@ -66,11 +72,12 @@ bottom third of the picture is covered. Then `check` until it has no errors.
    is a finished film of a made-up app: read it for how the parts fit, and take none of its idea,
    colours, camera or music.
 6. **Look, fix, repeat:** `bun scripts/film.ts check <film-dir>` lists what is wrong without rendering:
-   a missing font or picture, and text that is covered, too brief, too small, over other text, or too close in colour to what is
-   behind it.
+   a missing font or picture, the wrong size, and text that the platform covers, too brief, too small, over other text, or too close in colour to what is
+   behind it. It does not see the phone or drawings: text on top of the phone, or a line across a
+   button, is for your eyes.
    `strip <film-dir> -n 24` and `frame <film-dir> 1.2s,9.4s` show the rest. Use the checklist below.
 7. **Render:** `bun scripts/film.ts render <film-dir>` writes the MP4 and a contact sheet and
-   runs QA and `check`. For an ad or a post, `out/<name>-covered.png` greys out what the platform
+   runs QA and `check`; `ok` is false when `problems` holds an error. For an ad or a post, `out/<name>-covered.png` greys out what the platform
    covers: the story must survive without it.
 8. **Review:** follow [references/review.md](../references/review.md) with a reviewer that did not make
    the film, and fix what it finds. Then give the video to the owner. It is a draft until they approve it.
@@ -152,11 +159,14 @@ a starter of its own, with the recording whole (`play.flat`) and no phone.
 
 - **15 to 30 seconds**, up to three previews per language. It plays muted and by itself on the product
   page and in search, so the first two seconds and the text carry it. The picture at second 5 is the
-  poster unless the owner picks another one.
-- A take shorter than 15 s: hold where the viewer reads (cues wait by themselves), or join two scenarios
-  that tell one story, with a dissolve. Never slow it down or loop it.
+  poster unless another is picked in App Store Connect: tell the owner which second shows the result.
+- A take shorter than 15 s: join two scenarios that tell one story, with a dissolve of 5 frames or so
+  (longer, two screens of text pile up), and hold up to 3 s where the viewer reads: cues wait by
+  themselves, and a longer still picture fails QA. If that does not reach 15 s, ask for a longer
+  recording before you build anything. Never slow it down or loop it.
 - Text in short lines, on a solid strip in the app's colours, over a part of the screen where nothing is
-  happening, and gone before the next tap there. A soft circle where the finger lands is allowed.
+  happening, and gone before the next tap there. Cover whole rows, never half of one. The last strip stays
+  to the last frame. A soft circle where the finger lands is allowed; it ends before the screen changes.
 - No hands, devices, prices, other platforms, or footage from outside the app, and no transition that
   the app does not have beyond a fade or a dissolve.
 - If what it shows needs an account, a subscription or a purchase, say so in the text. Check that the

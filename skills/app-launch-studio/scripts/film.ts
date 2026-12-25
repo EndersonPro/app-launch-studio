@@ -33,10 +33,10 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
 import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
-import { DESTINATIONS, type DestinationName, type Safe, deliveryProblems, filmSize, isDestination, parseDelivered, storeSourceProblems } from "./lib/destinations.ts";
+import { DESTINATIONS, type DestinationName, type Safe, deliveryProblems, filmSize, isDestination, parseDelivered, pictureProblems, sizeProblems, storeSourceProblems } from "./lib/destinations.ts";
 import { finish } from "./lib/output.ts";
 import { extractFrame } from "./lib/media.ts";
-import { loudnessOf, qa } from "./lib/qa.ts";
+import { loudnessOf, MAX_CLOSING_FREEZE_SECONDS, MAX_FREEZE_SECONDS, qa } from "./lib/qa.ts";
 import { contactSheet } from "./lib/stills.ts";
 import { run } from "./lib/run.ts";
 import { contrastProblem, engineProblems, lines, looks, type Problem, textProblems, type TextReport } from "./lib/texts.ts";
@@ -69,7 +69,10 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
   if (from) {
     if (!existsSync(join(from, "src", "main.rs"))) throw new UsageError(`no film at ${from}`);
     if ((destination === "app-store") !== (destinationOf(from) === "app-store")) throw new UsageError("an App Store preview is the recording itself and the others are 3D: start each from its own starter, without --from");
-    if (scenarios.length === 0) scenarios.push(...takeIds(from));
+    const text = readFileSync(join(from, "src", "main.rs"), "utf8");
+    if (!SIZE.WIDTH.test(text) || !SIZE.HEIGHT.test(text)) throw new UsageError(`${from}/src/main.rs does not set WIDTH and HEIGHT to numbers: --from cannot change its size`);
+    // Its main.rs loads them, whatever else is named.
+    scenarios = [...new Set([...takeIds(from), ...scenarios])];
   }
   mkdirSync(productionDir, { recursive: true });
   const dir = join(realpathSync(productionDir), "films", name);
@@ -83,6 +86,13 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
 
   mkdirSync(join(dir, "src"), { recursive: true });
   mkdirSync(media, { recursive: true });
+  if (from) {
+    // Its own fonts, pictures and icon first; the recordings are links and are made below.
+    for (const f of readdirSync(join(from, "media"))) {
+      const file = join(from, "media", f);
+      if (lstatSync(file).isFile() && !lstatSync(join(media, f), { throwIfNoEntry: false })) copyFileSync(file, join(media, f));
+    }
+  }
   for (const id of scenarios) {
     const capture = captures[id];
     if (!capture) continue;
@@ -103,16 +113,15 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
     const size = filmSize(destination, first);
     if (from) {
       cpSync(join(from, "src"), join(dir, "src"), { recursive: true });
-      // Its fonts and pictures; the recordings and the icon are links and were made above.
-      for (const f of readdirSync(join(from, "media"))) {
-        const file = join(from, "media", f);
-        if (lstatSync(file).isFile() && !lstatSync(join(media, f), { throwIfNoEntry: false })) copyFileSync(file, join(media, f));
-      }
       const text = await Bun.file(main).text();
-      await Bun.write(main, text.replace(/(const WIDTH: usize = )\d+/, `$1${size.width}`).replace(/(const HEIGHT: usize = )\d+/, `$1${size.height}`));
+      await Bun.write(main, text.replace(SIZE.WIDTH, `$1${size.width}`).replace(SIZE.HEIGHT, `$1${size.height}`));
     } else {
       const starter = await Bun.file(join(STAGE, destination === "app-store" ? "starter-store.rs" : "starter.rs")).text();
-      await Bun.write(main, starter.replaceAll("SCENARIO_ID", scenarios[0] ?? "").replaceAll("FILM_WIDTH", String(size.width)).replaceAll("FILM_HEIGHT", String(size.height)));
+      // Filling the frame trims a hair of an iPhone's recording, and too much of some iPads'.
+      const tall = (n: { width: number; height: number }) => n.height / n.width;
+      const fills = Math.abs(tall(first) / tall(size) - 1) < 0.02;
+      const fit = fills ? "The recording is a few pixels taller than Apple's frame: it fills it, centred." : "This recording is not the shape of Apple's frame: it shows whole, over BACKGROUND_COLOR. Use the app's own colour.";
+      await Bun.write(main, starter.replace("FILM_FIT", fit).replace("FILM_SLICE", fills ? "xMidYMid slice" : "xMidYMid meet").replaceAll("SCENARIO_ID", scenarios[0] ?? "").replaceAll("FILM_WIDTH", String(size.width)).replaceAll("FILM_HEIGHT", String(size.height)));
     }
     await Bun.write(join(dir, "film.json"), `${JSON.stringify({ for: destination })}\n`);
     // The versions this skill was checked with, not whatever is newest today.
@@ -120,9 +129,12 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
     await Bun.write(join(dir, ".gitignore"), "out/\nmedia/*.mp4\nmedia/*.mov\n");
   }
   const where = destinationOf(dir);
-  const next = !created ? "media/ and takes/ refreshed; src/ untouched" : from ? `Reframe ${main}: it still has the camera, text and pixel positions of ${from}` : `Write the direction in ${main}`;
+  const next = !created ? "media/ and takes/ refreshed; src/ untouched" : from ? `Reframe ${main}: it still has the camera, text and pixel positions of ${from}${/stage::run\(/.test(readFileSync(main, "utf8")) ? "" : ". It was made before stage::run: change its ending first (workflows/film.md, An older film)"}` : `Write the direction in ${main}`;
   return { ok: true, film: dir, created, for: where, ...(where ? { covered: DESTINATIONS[where].safe, seconds: DESTINATIONS[where].seconds } : {}), scenarios, next };
 }
+
+/** The two lines of a film that set its size. */
+const SIZE = { WIDTH: /(const WIDTH: usize = )\d+/, HEIGHT: /(const HEIGHT: usize = )\d+/ };
 
 /** Where a film is published; null for one made before films had a destination. */
 function destinationOf(dir: string): DestinationName | null {
@@ -136,11 +148,12 @@ function destinationOf(dir: string): DestinationName | null {
 /** What a render would get wrong: missing pictures and fonts, and the text against its destination. */
 async function checkText(dir: string, binary: string): Promise<{ texts: unknown[]; problems: Problem[] }> {
   const where = destinationOf(dir);
+  const rust = sources(join(dir, "src"));
   const [r, inspected] = await Promise.all([
     run([binary, "texts"], { cwd: dir, timeoutMs: 600_000 }),
     run([binary, "inspect", "--every", "0.2s", "--json"], { cwd: dir, timeoutMs: 600_000 }),
   ]);
-  const problems: Problem[] = [...(where === "app-store" ? storeSourceProblems(sources(join(dir, "src"))) : []), ...engineProblems(inspected.stdout)];
+  const problems: Problem[] = [...(where === "app-store" ? storeSourceProblems(rust) : []), ...pictureProblems(rust, readdirSync(join(dir, "media"))), ...engineProblems(inspected.stdout)];
   if (r.code !== 0) {
     // A film with its own main() has no `texts`; one that has it says what went wrong.
     if (!/unrecognized subcommand/.test(r.stderr)) throw new Error(`could not read the film's text: ${r.stderr.trim().slice(-600)}`);
@@ -148,6 +161,8 @@ async function checkText(dir: string, binary: string): Promise<{ texts: unknown[
   }
   const report = JSON.parse(r.stdout) as TextReport;
   const place = DESTINATIONS[where ?? "social"];
+  const recording = takeIds(dir)[0];
+  if (where && recording) problems.push(...sizeProblems(filmSize(where, JSON.parse(readFileSync(join(dir, "takes", `${recording}.json`), "utf8")) as TakeFile), report, rust));
   problems.push(...textProblems(report, place.safe, where ? place.safeLevel : "warning"), ...(await contrast(dir, binary, report)));
   return { texts: lines(report), problems };
 }
@@ -172,7 +187,7 @@ async function contrast(dir: string, binary: string, report: TextReport): Promis
         const raw = join(work, `${crypto.randomUUID()}.rgb`);
         const cut = await run(["ffmpeg", "-v", "error", "-i", join(work, still), "-vf", `crop=${w}:${h}:${x0}:${y0}`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", raw], { timeoutMs: 60_000 });
         if (cut.code !== 0) throw new Error(`could not read the still at ${t}s: ${cut.stderr.trim()}`);
-        return contrastProblem(line, new Uint8Array(await Bun.file(raw).arrayBuffer()));
+        return contrastProblem(line, new Uint8Array(await Bun.file(raw).arrayBuffer()), w);
       }),
     );
     return found.filter((p) => p !== null);
@@ -242,6 +257,11 @@ async function build(dir: string): Promise<{ binary: string } | { errors: string
   return { binary: join(TARGET, "release", name) };
 }
 
+/** The end of what the engine said, without its notes on the fonts' licences. */
+function said(output: string): string[] {
+  return output.trim().split("\n").filter((l) => !/skipped media file .*\.(txt|md)\b/i.test(l)).slice(-8);
+}
+
 /** Runs the film's own command line; its stderr carries shader, decode and panic messages. */
 async function film(dir: string, args: string[]): Promise<{ ok: true; output: string; binary: string } | { ok: false; errors: string[] }> {
   const built = await build(dir);
@@ -274,8 +294,8 @@ async function renderFilm(dir: string): Promise<{ ok: boolean }> {
     ...(safe ? [contactSheet(out, covered, rendered.seconds, 12, 6, 320, shade(rendered, safe))] : []),
   ]);
   if (delivered.code !== 0) throw new Error(`ffprobe failed on ${out}: ${delivered.stderr.trim()}`);
-  const problems = [...text.problems, ...(where ? deliveryProblems(where, parseDelivered(delivered.stdout)) : [])];
-  return { ok: report.passed && !problems.some((p) => p.level === "error"), for: where, file: out, contactSheet: sheet, ...(safe ? { covered } : {}), problems, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, loudness, texts: text.texts.length, program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
+  const problems = [...text.problems, ...(where ? deliveryProblems(where, parseDelivered(delivered.stdout)) : []), ...report.checks.filter((c) => !c.passed).map((c): Problem => ({ level: "error", what: `${c.name}: ${c.detail}${c.name === "frozen" ? `. The picture may stand still ${MAX_FREEZE_SECONDS} s, and the closing ${MAX_CLOSING_FREEZE_SECONDS}` : ""}` }))];
+  return { ok: report.passed && !problems.some((p) => p.level === "error"), for: where, file: out, contactSheet: sheet, ...(safe ? { covered } : {}), problems, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, loudness, texts: text.texts, program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
 }
 
 /** Darkens what the platform draws over, to see what of the picture is lost. */
@@ -383,7 +403,17 @@ async function main(argv: string[]): Promise<void> {
     const when = command === "strip" ? (positional[1] ?? "all") : need(1, "times, such as 1.5s,Intro@end");
     const extra = command === "strip" ? ["-n", cells, "--columns", "6", "--width", "330"] : [];
     const r = await film(dir, [command, when, ...extra, "-o", out]);
-    return finish(r.ok ? { ok: true, stills: out, output: r.output.trim().split("\n").slice(-8) } : r, r.ok ? 0 : 1);
+    // What the platform covers, on the full-size stills: taps, buttons and faces are not text.
+    const where = destinationOf(dir);
+    if (r.ok && command === "frame" && (where === "ad" || where === "social")) {
+      const grey = join(dir, "out", "covered");
+      rmSync(grey, { recursive: true, force: true });
+      mkdirSync(grey, { recursive: true });
+      const drawn = [...r.output.matchAll(/-> (.+\.png)$/gm)].map((m) => m[1]!);
+      await Promise.all(drawn.map((png) => run(["ffmpeg", "-v", "error", "-y", "-i", png, "-vf", shade(DESTINATIONS[where], DESTINATIONS[where].safe), join(grey, basename(png))], { timeoutMs: 60_000 })));
+      return finish({ ok: true, stills: out, covered: grey, output: said(r.output) }, 0);
+    }
+    return finish(r.ok ? { ok: true, stills: out, output: said(r.output) } : r, r.ok ? 0 : 1);
   }
   throw new UsageError("use: new, screen, strip, frame, check, render, approve or status");
 }

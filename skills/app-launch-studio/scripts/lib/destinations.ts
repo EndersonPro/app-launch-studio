@@ -139,10 +139,34 @@ export function deliveryProblems(name: DestinationName, file: Delivered): Proble
   return out;
 }
 
+/** Rust without its comments (`//` in the middle of an address is not one). */
+function code(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"])\/\/.*$/gm, "$1");
+}
+
+/** Pictures the film names that are not in its media/: the engine draws nothing and says nothing. */
+export function pictureProblems(sources: string[], media: string[]): Problem[] {
+  const named = sources.flatMap((s) => [...code(s).matchAll(/(?:href=|get_image\()\s*"([^"{}:]+\.(?:png|jpe?g|webp|svg|gif))"/gi)].map((m) => m[1]!));
+  return [...new Set(named)].filter((f) => !media.includes(f)).map((f) => ({ level: "error", what: `the picture "${f}" is not in media/, so it is missing from the film` }));
+}
+
+/**
+ * A film that does not draw at the size of its destination: the picture comes out squashed or cut.
+ * `canvas` is its SVG. Sizes of other destinations left in the source are what --from leaves behind.
+ */
+export function sizeProblems(size: { width: number; height: number }, film: { width: number; height: number; canvas: [number, number] }, sources: string[]): Problem[] {
+  const out: Problem[] = [];
+  if (film.width !== size.width || film.height !== size.height) out.push({ level: "error", what: `the film is ${film.width}x${film.height}; its destination is ${size.width}x${size.height}: set WIDTH and HEIGHT` });
+  if (film.canvas[0] !== film.width || film.canvas[1] !== film.height) out.push({ level: "error", what: `the <svg> is ${film.canvas.join("x")} and the film ${film.width}x${film.height}: the picture is squashed. Use Self::WIDTH and Self::HEIGHT` });
+  const sides = [...new Set(Object.values(DESTINATIONS).flatMap((d) => [d.width, d.height]))].filter((n) => n !== film.width && n !== film.height);
+  const left = sources.flatMap((s) => code(s).split("\n").flatMap((l, i) => (sides.some((n) => new RegExp(`(^|[^\\w.#])${n}(\\.0*)?([^\\w.]|$)`).test(l)) ? [i + 1] : [])));
+  if (left.length > 0) out.push({ level: "warning", what: `the source still has the size of another destination (line ${left.slice(0, 8).join(", ")}): in camera.project, a rect or an <image> it leaves the picture cut or out of place. Use Self::WIDTH and Self::HEIGHT` });
+  return out;
+}
+
 /** An App Store preview may only show captures of the app: no device, no 3D. */
 export function storeSourceProblems(sources: string[]): Problem[] {
-  const code = sources.map((s) => s.replace(/\/\/.*$/gm, "")).join("\n");
-  return /\b(three_d|Phone::new|Renderer::new|\.card\(|\.block\()/.test(code)
+  return /\b(three_d|Phone::new|Renderer::new)\b/.test(sources.map(code).join("\n"))
     ? [{ level: "error", what: "a preview for the App Store may only show the recording itself (App Review 2.3.4): take the 3D scene and the phone out, and keep them for the other destinations" }]
     : [];
 }

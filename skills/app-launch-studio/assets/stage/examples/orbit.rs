@@ -113,7 +113,7 @@ impl Video for Film {
                 <circle cx={p.x} cy={p.y} r={30. + 60. * press} fill="none" stroke={NIGHT} stroke-width="6" opacity={1. - press} />
             )).unwrap_or_default()}
             {line(t, -0.4, 1.7, 330., 84., "Your list is lonely.")}
-            {line(t, LAND + 0.3, CARD - 0.4, 330., 84., "Now it has friends.")}
+            {line(t, LAND + 0.2, CARD - 0.25, 330., 84., "Now it has friends.")}
             // The store's icon and the full store name, long enough to find it in a search.
             <g opacity={closing}>
                 <defs><clipPath id="icon"><rect x="90" y="560" width="240" height="240" rx="53" /></clipPath></defs>

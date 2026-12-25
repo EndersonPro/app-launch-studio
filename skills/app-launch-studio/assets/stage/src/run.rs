@@ -48,22 +48,28 @@ pub fn run<V: Video + Send + Sync>(film: &V, folder: impl AsRef<FsPath>, sound: 
     Ok(fframes::cli::new(film, options).run())
 }
 
-/// Every text on screen, ten times a second, as JSON: `{seconds, width, height, frames: [{t,
+/// Every text on screen, ten times a second, as JSON: `{seconds, width, height, canvas: [w, h], frames: [{t,
 /// texts: [{text, size, box: [x0, y0, x1, y1], shown, opacity, color}]}]}`. `shown` is how much of it
-/// its clips let through; `color` is null for a gradient. Text inside the recording is a picture, not text: it is not listed.
+/// its clips and the edges let through; `color` is null for a gradient. `canvas` is the size of the
+/// SVG the film draws, which must be the film's own. Text inside the recording is a picture, not text: it is not listed.
 fn texts<V: Video + Send + Sync>(film: &V, options: &RenderOptions<'_, '_>) -> Result<String, String> {
     let mut preview = Previewer::new(film, options).map_err(|e| e.to_string())?;
     let total = preview.timeline_report().duration_frames;
     let step = (V::FPS / 10).max(1);
-    let mut frames = vec![];
+    let (mut frames, mut canvas) = (vec![], [V::WIDTH as f32, V::HEIGHT as f32]);
+    let edges = [0.0, 0.0, V::WIDTH as f32, V::HEIGHT as f32];
     for frame in (0..total).step_by(step) {
         let tree = preview.svg_tree(frame).map_err(|e| e.to_string())?;
         let mut found = vec![];
-        walk(tree.root(), 1.0, [f32::MIN, f32::MIN, f32::MAX, f32::MAX], &mut found);
+        let size = [tree.size().width(), tree.size().height()];
+        if size != [V::WIDTH as f32, V::HEIGHT as f32] {
+            canvas = size;
+        }
+        walk(tree.root(), 1.0, edges, &mut found);
         frames.push(serde_json::json!({ "t": frame as f32 / V::FPS as f32, "texts": found }));
     }
     Ok(serde_json::json!({
-        "seconds": total as f32 / V::FPS as f32, "width": V::WIDTH, "height": V::HEIGHT, "frames": frames,
+        "seconds": total as f32 / V::FPS as f32, "width": V::WIDTH, "height": V::HEIGHT, "canvas": canvas, "frames": frames,
     })
     .to_string())
 }
@@ -103,7 +109,8 @@ fn walk(group: &usvgr::Group, opacity: f32, window: Box4, out: &mut Vec<serde_js
                 let b = text.abs_bounding_box();
                 let whole = [b.left(), b.top(), b.right(), b.bottom()];
                 let content = text.chunks().iter().map(|c| c.text()).collect::<Vec<_>>().join(" ");
-                if content.trim().is_empty() || area(whole) <= 0.0 {
+                let seen = text.chunks().iter().flat_map(|c| c.spans()).any(|s| s.visibility() == usvgr::Visibility::Visible);
+                if !seen || content.trim().is_empty() || area(whole) <= 0.0 {
                     continue;
                 }
                 let m = text.abs_transform();
