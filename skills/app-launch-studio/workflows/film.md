@@ -72,7 +72,7 @@ ending with the one of `assets/stage/starter.rs` (`stage::run(&film, folder, sou
    is a finished film of a made-up app: read it for how the parts fit, and take none of its idea,
    colours, camera or music.
 6. **Look, fix, repeat:** `bun scripts/film.ts check <film-dir>` lists what is wrong without rendering:
-   a missing font or picture, the wrong size, and text that the platform covers, too brief, too small, over other text, or too close in colour to what is
+   a missing font or picture, the wrong size, and text that the platform covers, cut off, too brief, too small, over other text, or too close in colour to what is
    behind it. It does not see the phone or drawings: text on top of the phone, or a line across a
    button, is for your eyes.
    `strip <film-dir> -n 24` and `frame <film-dir> 1.2s,9.4s` show the rest. Use the checklist below.
@@ -162,8 +162,10 @@ a starter of its own, with the recording whole (`play.flat`) and no phone.
   poster unless another is picked in App Store Connect: tell the owner which second shows the result.
 - A take shorter than 15 s: join two scenarios that tell one story, with a dissolve of 5 frames or so
   (longer, two screens of text pile up), and hold up to 3 s where the viewer reads: cues wait by
-  themselves, and a longer still picture fails QA. If that does not reach 15 s, ask for a longer
-  recording before you build anything. Never slow it down or loop it.
+  themselves, and a longer still picture fails QA. `new` starts you with cues that do this, and its
+  `notes` say when the recording is too short even so: then ask for a longer one before you build
+  anything. Joining two, put them in the order that keeps balances, counts and dates true: the
+  second must start where the first left the app. Never slow it down or loop it.
 - Text in short lines, on a solid strip in the app's colours, over a part of the screen where nothing is
   happening, and gone before the next tap there. Cover whole rows, never half of one. The last strip stays
   to the last frame. A soft circle where the finger lands is allowed; it ends before the screen changes.

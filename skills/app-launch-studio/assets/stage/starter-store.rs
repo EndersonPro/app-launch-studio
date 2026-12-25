@@ -8,7 +8,7 @@ use fframes::{
 use stage::{Mix, Playback, Take};
 use std::process::ExitCode;
 
-const SECONDS: f32 = 15.0; // Apple takes 15 to 30
+const SECONDS: f32 = FILM_SECONDS; // Apple takes 15 to 30
 
 struct Film {
     play: Playback,
@@ -16,7 +16,9 @@ struct Film {
 
 impl Film {
     fn new(take: &Take) -> Result<Self, String> {
-        Ok(Self { play: take.play(&[(0.0, "0")])? })
+        // (film second, moment of the recording). It waits on each picture until the next cue, 3 s at
+        // most: that is how a short recording gets the time to be read.
+        Ok(Self { play: take.play(&[FILM_CUES])? })
     }
 }
 

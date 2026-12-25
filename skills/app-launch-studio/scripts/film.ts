@@ -33,13 +33,13 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
 import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
-import { DESTINATIONS, type DestinationName, type Safe, deliveryProblems, filmSize, isDestination, parseDelivered, pictureProblems, sizeProblems, storeSourceProblems } from "./lib/destinations.ts";
+import { DESTINATIONS, type DestinationName, type Safe, deliveryProblems, filmSize, isDestination, lengthProblems, storeCues, parseDelivered, pictureProblems, sizeProblems, storeSourceProblems } from "./lib/destinations.ts";
 import { finish } from "./lib/output.ts";
 import { extractFrame } from "./lib/media.ts";
 import { loudnessOf, MAX_CLOSING_FREEZE_SECONDS, MAX_FREEZE_SECONDS, qa } from "./lib/qa.ts";
 import { contactSheet } from "./lib/stills.ts";
 import { run } from "./lib/run.ts";
-import { contrastProblem, engineProblems, lines, looks, type Problem, textProblems, type TextReport } from "./lib/texts.ts";
+import { contrastProblem, crossings, engineProblems, type Line, lines, looks, type Problem, seen, type Still, textProblems, type TextReport } from "./lib/texts.ts";
 import { loadCaptures } from "./lib/captures.ts";
 
 const SKILL = resolve(import.meta.dir, "..");
@@ -69,8 +69,8 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
   if (from) {
     if (!existsSync(join(from, "src", "main.rs"))) throw new UsageError(`no film at ${from}`);
     if ((destination === "app-store") !== (destinationOf(from) === "app-store")) throw new UsageError("an App Store preview is the recording itself and the others are 3D: start each from its own starter, without --from");
-    const text = readFileSync(join(from, "src", "main.rs"), "utf8");
-    if (!SIZE.WIDTH.test(text) || !SIZE.HEIGHT.test(text)) throw new UsageError(`${from}/src/main.rs does not set WIDTH and HEIGHT to numbers: --from cannot change its size`);
+    const text = sources(join(from, "src")).join("\n");
+    if (!SIZE.WIDTH.test(text) || !SIZE.HEIGHT.test(text)) throw new UsageError(`${from}/src does not set WIDTH and HEIGHT to numbers: --from cannot change its size`);
     // Its main.rs loads them, whatever else is named.
     scenarios = [...new Set([...takeIds(from), ...scenarios])];
   }
@@ -108,20 +108,27 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
   const cargo = join(dir, "Cargo.toml");
   const created = !existsSync(main);
   const first = captures[scenarios[0] ?? ""];
+  const notes: string[] = [];
   if (!existsSync(cargo)) await Bun.write(cargo, filmCargo(dir, STAGE));
   if (created && isDestination(destination) && first) {
     const size = filmSize(destination, first);
     if (from) {
       cpSync(join(from, "src"), join(dir, "src"), { recursive: true });
-      const text = await Bun.file(main).text();
-      await Bun.write(main, text.replace(SIZE.WIDTH, `$1${size.width}`).replace(SIZE.HEIGHT, `$1${size.height}`));
+      for (const file of (readdirSync(join(dir, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".rs"))) {
+        const path = join(dir, "src", file);
+        const text = readFileSync(path, "utf8");
+        const sized = text.replace(SIZE.WIDTH, `$1${size.width}`).replace(SIZE.HEIGHT, `$1${size.height}`);
+        if (sized !== text) await Bun.write(path, sized);
+      }
     } else {
       const starter = await Bun.file(join(STAGE, destination === "app-store" ? "starter-store.rs" : "starter.rs")).text();
       // Filling the frame trims a hair of an iPhone's recording, and too much of some iPads'.
       const tall = (n: { width: number; height: number }) => n.height / n.width;
       const fills = Math.abs(tall(first) / tall(size) - 1) < 0.02;
       const fit = fills ? "The recording is a few pixels taller than Apple's frame: it fills it, centred." : "This recording is not the shape of Apple's frame: it shows whole, over BACKGROUND_COLOR. Use the app's own colour.";
-      await Bun.write(main, starter.replace("FILM_FIT", fit).replace("FILM_SLICE", fills ? "xMidYMid slice" : "xMidYMid meet").replaceAll("SCENARIO_ID", scenarios[0] ?? "").replaceAll("FILM_WIDTH", String(size.width)).replaceAll("FILM_HEIGHT", String(size.height)));
+      const paced = destination === "app-store" ? storeCues(JSON.parse(readFileSync(join(dir, "takes", `${scenarios[0]}.json`), "utf8")) as TakeFile) : null;
+      if (paced?.note) notes.push(paced.note);
+      await Bun.write(main, starter.replace("FILM_CUES", paced?.cues.map(([at, moment]) => `(${at.toFixed(1)}, "${moment}")`).join(", ") ?? "").replace("FILM_SECONDS", (paced?.seconds ?? 0).toFixed(1)).replace("FILM_FIT", fit).replace("FILM_SLICE", fills ? "xMidYMid slice" : "xMidYMid meet").replaceAll("SCENARIO_ID", scenarios[0] ?? "").replaceAll("FILM_WIDTH", String(size.width)).replaceAll("FILM_HEIGHT", String(size.height)));
     }
     await Bun.write(join(dir, "film.json"), `${JSON.stringify({ for: destination })}\n`);
     // The versions this skill was checked with, not whatever is newest today.
@@ -129,8 +136,8 @@ async function newFilm(productionDir: string, name: string, scenarios: string[],
     await Bun.write(join(dir, ".gitignore"), "out/\nmedia/*.mp4\nmedia/*.mov\n");
   }
   const where = destinationOf(dir);
-  const next = !created ? "media/ and takes/ refreshed; src/ untouched" : from ? `Reframe ${main}: it still has the camera, text and pixel positions of ${from}${/stage::run\(/.test(readFileSync(main, "utf8")) ? "" : ". It was made before stage::run: change its ending first (workflows/film.md, An older film)"}` : `Write the direction in ${main}`;
-  return { ok: true, film: dir, created, for: where, ...(where ? { covered: DESTINATIONS[where].safe, seconds: DESTINATIONS[where].seconds } : {}), scenarios, next };
+  const next = !created ? "media/ and takes/ refreshed; src/ untouched" : from ? `Reframe ${main}: it still has the camera, text and pixel positions of ${from}${/stage::run\(/.test(sources(join(dir, "src")).join("\n")) ? "" : ". It was made before stage::run: change its ending first (workflows/film.md, An older film)"}` : `Write the direction in ${main}`;
+  return { ok: true, film: dir, created, for: where, ...(where ? { covered: DESTINATIONS[where].safe, seconds: DESTINATIONS[where].seconds } : {}), scenarios, ...(notes.length > 0 ? { notes } : {}), next };
 }
 
 /** The two lines of a film that set its size. */
@@ -163,34 +170,44 @@ async function checkText(dir: string, binary: string): Promise<{ texts: unknown[
   const place = DESTINATIONS[where ?? "social"];
   const recording = takeIds(dir)[0];
   if (where && recording) problems.push(...sizeProblems(filmSize(where, JSON.parse(readFileSync(join(dir, "takes", `${recording}.json`), "utf8")) as TakeFile), report, rust));
-  problems.push(...textProblems(report, place.safe, where ? place.safeLevel : "warning"), ...(await contrast(dir, binary, report)));
-  return { texts: lines(report), problems };
+  const { hidden, problems: looked } = await lookAtText(dir, binary, report);
+  const all = lines(report).filter((l) => !hidden.has(`${l.from}|${l.text}`));
+  problems.push(...textProblems(report, all, place.safe, where ? place.safeLevel : "warning"), ...looked);
+  if (where) problems.push(...lengthProblems(where, report.seconds));
+  return { texts: all, problems };
 }
 
-/** Each line against the picture behind it, from a still of the film in the middle of its time. */
-async function contrast(dir: string, binary: string, report: TextReport): Promise<Problem[]> {
-  const all = looks(report);
-  if (all.length === 0) return [];
+/** The text on stills of the film: against what is behind it, over other text, or under a later drawing. */
+async function lookAtText(dir: string, binary: string, report: TextReport): Promise<{ hidden: Set<string>; problems: Problem[] }> {
+  const [each, pairs] = [looks(report, lines(report)), crossings(report)];
+  const hidden = new Set<string>();
+  const problems: Problem[] = [];
+  const times = [...new Set([...each, ...pairs].map((l) => `${l.t}s`))];
+  if (times.length === 0) return { hidden, problems };
   const work = mkdtempSync(join(tmpdir(), "als-look-"));
   try {
-    const times = [...new Set(all.map((l) => `${l.t}s`))];
     const drawn = await run([binary, "frame", times.join(","), "-o", work], { cwd: dir, timeoutMs: 600_000 });
     if (drawn.code !== 0) throw new Error(`could not draw stills to check the text: ${drawn.stderr.trim().slice(-600)}`);
-    const found = await Promise.all(
-      all.map(async ({ line, t, box }) => {
-        const [x0, y0] = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1]))];
-        const [w, h] = [Math.min(report.width, Math.ceil(box[2])) - x0, Math.min(report.height, Math.ceil(box[3])) - y0];
-        if (w < 2 || h < 2) return null;
-        // One still has its name; several are named by their time.
-        const names = readdirSync(work).filter((f) => f.endsWith(".png"));
-        const still = names.length === 1 ? names[0]! : `${t}s.png`;
-        const raw = join(work, `${crypto.randomUUID()}.rgb`);
-        const cut = await run(["ffmpeg", "-v", "error", "-i", join(work, still), "-vf", `crop=${w}:${h}:${x0}:${y0}`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", raw], { timeoutMs: 60_000 });
-        if (cut.code !== 0) throw new Error(`could not read the still at ${t}s: ${cut.stderr.trim()}`);
-        return contrastProblem(line, new Uint8Array(await Bun.file(raw).arrayBuffer()), w);
-      }),
-    );
-    return found.filter((p) => p !== null);
+    const names = readdirSync(work).filter((f) => f.endsWith(".png"));
+    // One at a time: a frame is several megabytes.
+    for (const time of times) {
+      const raw = join(work, "still.rgb");
+      const png = join(work, names.length === 1 ? names[0]! : `${time}.png`);
+      const cut = await run(["ffmpeg", "-v", "error", "-y", "-i", png, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", raw], { timeoutMs: 60_000 });
+      if (cut.code !== 0) throw new Error(`could not read the still at ${time}: ${cut.stderr.trim()}`);
+      const still: Still = { width: report.width, height: report.height, data: new Uint8Array(await Bun.file(raw).arrayBuffer()) };
+      for (const { line, text } of each.filter((l) => `${l.t}s` === time)) {
+        const look = seen(text, still);
+        if (look?.hidden) hidden.add(`${line.from}|${line.text}`);
+        const problem = look && !look.hidden ? contrastProblem(line as Line, look) : null;
+        if (problem) problems.push(problem);
+      }
+      for (const { a, b, t } of pairs.filter((p) => `${p.t}s` === time)) {
+        if (seen(a, still, b.box)?.hidden || seen(b, still, a.box)?.hidden) continue;
+        problems.push({ level: "error", what: `"${a.text}" and "${b.text}" overlap at ${Math.round(t * 10) / 10} s` });
+      }
+    }
+    return { hidden, problems };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -120,13 +120,47 @@ export function parseDelivered(json: string): Delivered {
   };
 }
 
+/** `check` and `render` both say it: it is known before rendering. */
+export function lengthProblems(name: DestinationName, seconds: number): Problem[] {
+  const { min, max, level } = DESTINATIONS[name].seconds;
+  return seconds < min || seconds > max ? [{ level, what: `${round(seconds)} s long; ${name} takes ${min} to ${max} s` }] : [];
+}
+
+/** The picture may stand still this long between two changes, and at the end (lib/qa.ts allows 3 and 5). */
+const HOLD = 2.9;
+const LAST_HOLD = 4.5;
+
+/**
+ * A first pace for a store preview: each change of the recording, held where it can be read until the
+ * whole lasts Apple's 15 s. `note` when the recording is too short for that, or too long.
+ */
+export function storeCues(take: { frames: number[]; marks: Record<string, number> }): { cues: [number, string][]; seconds: number; note?: string } {
+  const { min, max } = DESTINATIONS["app-store"].seconds;
+  const end = take.frames.at(-1) ?? 0;
+  const moments = Object.entries(take.marks).filter(([, t]) => t > 0.3 && t < end).sort((a, b) => a[1] - b[1]);
+  const starts = [0, ...moments.map(([, t]) => t)];
+  const lengths = starts.map((t, i) => (starts[i + 1] ?? end) - t);
+  // Only what is added is limited here: what the recording does by itself is its own.
+  const room = lengths.map((l, i) => Math.max(0, (i === lengths.length - 1 ? LAST_HOLD : HOLD) - l));
+  const missing = Math.max(0, min + 0.5 - end);
+  const available = room.reduce((a, b) => a + b, 0);
+  const share = available > 0 ? Math.min(1, missing / available) : 0;
+  const cues: [number, string][] = [];
+  let at = 0;
+  starts.forEach((_, i) => {
+    cues.push([Math.round(at * 10) / 10, i === 0 ? "0" : moments[i - 1]![0]]);
+    at += lengths[i]! + room[i]! * share;
+  });
+  const seconds = Math.min(max, Math.max(min, Math.round(at * 10) / 10));
+  if (missing > available + 0.5) return { cues, seconds, note: `the recording lasts ${round(end)} s and holds ${moments.length} changes: even waiting on each one it reaches ${round(end + available)} s, and Apple takes ${min} at least. Join another scenario, or ask for a longer recording before going on` };
+  if (end > max) return { cues, seconds, note: `the recording lasts ${round(end)} s and Apple takes ${max} at most: choose the moments that tell the story and cue only those` };
+  return { cues, seconds };
+}
+
 /** Where a render falls short of what its destination asks for. */
 export function deliveryProblems(name: DestinationName, file: Delivered): Problem[] {
   const out: Problem[] = [];
   const add = (level: Problem["level"], what: string) => out.push({ level, what });
-  const { min, max, level } = DESTINATIONS[name].seconds;
-  // A frame of tolerance: the sound can end a hair after the picture.
-  if (file.seconds < min - 0.05 || file.seconds > max + 0.05) add(level, `${round(file.seconds)} s long; ${name} takes ${min} to ${max} s`);
   const { matrix, primaries, transfer, pixels } = file.video;
   if ([matrix, primaries, transfer].some((c) => c !== "bt709")) add("error", `colour tagged ${matrix}/${primaries}/${transfer}, not bt709: players may shift the brand's colours. Render through stage::run`);
   if (pixels !== "yuv420p") add("error", `pixel format ${pixels}: many players only take yuv420p`);
@@ -159,7 +193,9 @@ export function sizeProblems(size: { width: number; height: number }, film: { wi
   if (film.width !== size.width || film.height !== size.height) out.push({ level: "error", what: `the film is ${film.width}x${film.height}; its destination is ${size.width}x${size.height}: set WIDTH and HEIGHT` });
   if (film.canvas[0] !== film.width || film.canvas[1] !== film.height) out.push({ level: "error", what: `the <svg> is ${film.canvas.join("x")} and the film ${film.width}x${film.height}: the picture is squashed. Use Self::WIDTH and Self::HEIGHT` });
   const sides = [...new Set(Object.values(DESTINATIONS).flatMap((d) => [d.width, d.height]))].filter((n) => n !== film.width && n !== film.height);
-  const left = sources.flatMap((s) => code(s).split("\n").flatMap((l, i) => (sides.some((n) => new RegExp(`(^|[^\\w.#])${n}(\\.0*)?([^\\w.]|$)`).test(l)) ? [i + 1] : [])));
+  // Width and height left as they were when the film was turned on its side.
+  const swapped = film.width === film.height ? /$^/ : new RegExp(`\\bwidth=["{]${film.height}\\b|\\bheight=["{]${film.width}\\b|[^\\w.]${film.height}(\\.0*)?,\\s*${film.width}(\\.0*)?[^\\w.]`);
+  const left = sources.flatMap((s) => code(s).split("\n").flatMap((l, i) => (sides.some((n) => new RegExp(`(^|[^\\w.#])${n}(\\.0*)?([^\\w.]|$)`).test(l)) || swapped.test(l) ? [i + 1] : [])));
   if (left.length > 0) out.push({ level: "warning", what: `the source still has the size of another destination (line ${left.slice(0, 8).join(", ")}): in camera.project, a rect or an <image> it leaves the picture cut or out of place. Use Self::WIDTH and Self::HEIGHT` });
   return out;
 }

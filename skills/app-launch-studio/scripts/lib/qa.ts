@@ -42,6 +42,12 @@ export const MAX_CLOSING_FREEZE_SECONDS = 5;
  */
 const BLACK_PIXEL = 0.02;
 
+/**
+ * Mean change under which two frames are the same picture. Low enough to see a box ticked on a
+ * screen (0.0004 of a 1206x2622 recording), which 0.003 took for a stall.
+ */
+const STILL = 0.0002;
+
 export function parseIntervals(stderr: string, prefix: "black" | "freeze"): Interval[] {
   const out: Interval[] = [];
   if (prefix === "black") {
@@ -64,7 +70,7 @@ export function parseIntervals(stderr: string, prefix: "black" | "freeze"): Inte
 export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
   const video = await probe(file);
   const det = await run(
-    ["ffmpeg", "-hide_banner", "-nostats", "-i", file, "-an", "-vf", `blackdetect=d=0.1:pix_th=${BLACK_PIXEL},freezedetect=n=0.003:d=1`, "-f", "null", "-"],
+    ["ffmpeg", "-hide_banner", "-nostats", "-i", file, "-an", "-vf", `blackdetect=d=0.1:pix_th=${BLACK_PIXEL},freezedetect=n=${STILL}:d=1`, "-f", "null", "-"],
     { timeoutMs: 600_000 },
   );
   if (det.code !== 0) throw new Error(`ffmpeg detection failed: ${det.stderr.slice(-400)}`);

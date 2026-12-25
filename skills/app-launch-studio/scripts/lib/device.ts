@@ -132,7 +132,7 @@ export function agentDeviceRecorder(prefix: readonly string[], udid: string, bun
   let before = new Set<string>();
   const ad = async (args: string[], cwd?: string, timeoutMs = 120_000) => {
     const r = await run([...cmd, ...args], { timeoutMs, ...(cwd ? { cwd } : {}) });
-    if (r.code !== 0) throw new Error(`agent-device ${args[0]} ${args[1] ?? ""} failed: ${(r.stderr || r.stdout).trim().slice(-400)}`);
+    if (r.code !== 0) throw new Error(`agent-device ${args[0]} ${args[1] ?? ""} failed: ${r.error ?? ((r.stderr || r.stdout).trim().slice(-400) || (r.timedOut ? "timed out" : `exit ${r.code}, and it said nothing`))}`);
     return r;
   };
   return {

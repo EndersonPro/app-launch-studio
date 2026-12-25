@@ -639,8 +639,9 @@ export async function capture(
   try {
     if (needsDevice) {
       const tool = config.capture.agentDevice[0] ?? "";
-      if (scenarios.some((s) => needsAgentDevice(s.scene)) && !(isAbsolute(tool) ? existsSync(tool) : Bun.which(tool))) {
-        return { ok: false, results, error: `scene scenarios run through agent-device, and "${tool}" was not found: npm i -g agent-device, or set capture.agentDevice in app.yaml` };
+      const records = config.capture.recorder === "agent-device" && deps === defaultDeps;
+      if ((records || scenarios.some((s) => needsAgentDevice(s.scene))) && !(isAbsolute(tool) ? existsSync(tool) : Bun.which(tool))) {
+        return { ok: false, results, error: `${records ? "the recorder is agent-device (capture.recorder)" : "scene scenarios run through agent-device"}, and "${tool}" was not found: npm i -g agent-device, or set capture.agentDevice in app.yaml. A command an editor made for one session is gone with it: open the device there again` };
       }
       const notInstalled = scenarios.find((s) => s.e2e && !existsSync(join(s.e2e.cwd, "node_modules", ".bin", "e2e")));
       if (notInstalled) return { ok: false, results, error: `scenario "${notInstalled.id}" runs an e2e.com test, and e2e is not installed in ${notInstalled.e2e?.cwd}: run npm install there` };

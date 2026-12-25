@@ -1,7 +1,7 @@
 /**
  * The film's own text, as the engine laid it out (`texts` of assets/stage): is it on screen long
- * enough to read, clear of what the platform draws on top, big enough, and not over other text.
- * Text inside the recording is part of the picture and is not judged here.
+ * enough to read, clear of what the platform draws on top, big enough, whole, apart from other text and
+ * from what is behind it. Text inside the recording is part of the picture and is not judged here.
  */
 import type { Safe } from "./destinations.ts";
 
@@ -11,8 +11,24 @@ export interface Problem {
   what: string;
 }
 
-type Box = [number, number, number, number];
-type Rgb = [number, number, number];
+export type Box = [number, number, number, number];
+export type Rgb = [number, number, number];
+
+export interface Text {
+  text: string;
+  size: number;
+  /** The letters, on the film; `turned`, the same with the text laid level. */
+  box: Box;
+  turned: Box;
+  /** Degrees. */
+  angle: number;
+  shown: number;
+  opacity: number;
+  colors: Rgb[];
+  outline: { color: Rgb; width: number } | null;
+  /** Under a mask: how much of it is left is not known. */
+  masked: boolean;
+}
 
 export interface TextReport {
   seconds: number;
@@ -20,7 +36,7 @@ export interface TextReport {
   height: number;
   /** Size of the SVG the film draws. */
   canvas: [number, number];
-  frames: { t: number; texts: { text: string; size: number; box: Box; shown: number; opacity: number; color: Rgb | null }[] }[];
+  frames: { t: number; texts: Text[] }[];
 }
 
 /** One text from when it has fully arrived until it starts to leave. */
@@ -30,9 +46,17 @@ export interface Line {
   to: number;
   /** Pixels of the film. */
   size: number;
-  /** Everywhere it was while it could be read. */
+  /** Everywhere its letters were while it could be read. */
   box: Box;
-  color: Rgb | null;
+  /** The most of it that was ever shown, for a line that is never whole, and for how long. */
+  cut?: { shown: number; seconds: number };
+}
+
+/** A frame of the film, rgb24. */
+export interface Still {
+  width: number;
+  height: number;
+  data: Uint8Array;
 }
 
 /** Slower than people read subtitles (about 17 characters a second): the picture competes. */
@@ -41,86 +65,89 @@ const CHARACTERS_PER_SECOND = 15;
 const NOTICE_SECONDS = 0.3;
 /** Of the film's short side: about 10 pt on a phone. */
 const SMALLEST = 0.026;
+/** Large text needs 3:1 (WCAG); under 2 it is all but gone. */
+const LOWEST_CONTRAST = 3;
 
-type Text = TextReport["frames"][number]["texts"][number];
-
-/** Whole, opaque and standing still: what a viewer can read. */
-function readable(report: TextReport): Set<Text> {
-  const out = new Set<Text>();
+/** Standing still and not fading: `steady`. And whole besides: `readable`, what a viewer can read. */
+function settled(report: TextReport): { steady: Set<Text>; readable: Set<Text> } {
+  const [steady, readable] = [new Set<Text>(), new Set<Text>()];
   const still = Math.min(report.width, report.height) * 0.02;
   report.frames.forEach((frame, i) => {
     for (const t of frame.texts) {
-      if (t.shown < 0.97 || t.opacity < 0.9) continue;
+      if (t.opacity < 0.5) continue;
       // Against the sample before; the first one, against the next.
       const same = (n: number) => report.frames[n]?.texts.filter((o) => o.text === t.text) ?? [];
       const other = same(i - 1).length > 0 ? same(i - 1) : same(i + 1);
-      if (other.length === 0 || other.some((o) => Math.hypot(o.box[0] - t.box[0], o.box[1] - t.box[1]) <= still)) out.add(t);
+      const rests = (o: Text) => distance(o.box, t.box) <= still && (t.opacity >= 0.9 || Math.abs(o.opacity - t.opacity) < 0.05);
+      if (other.length > 0 && !other.some(rests)) continue;
+      steady.add(t);
+      if (t.shown >= 0.97) readable.add(t);
     }
   });
-  return out;
+  return { steady, readable };
 }
 
 /** Text that is being typed, or a number that counts: one line, not one per letter. */
-function grew(before: Line, now: Text): boolean {
-  const stays = Math.abs(before.box[1] - now.box[1]) < 3 && Math.abs(before.box[0] - now.box[0]) < 3;
+function grew(before: Text, now: Text): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) < 3;
+  const [p, q] = [before.box, now.box];
+  if (!near(p[3], q[3]) || !(near(p[0], q[0]) || near(p[2], q[2]) || near(p[0] + p[2], q[0] + q[2]))) return false;
   const shape = (s: string) => s.replace(/\d[\d.,\s]*/g, "0");
-  return stays && (now.text.startsWith(before.text) || (/\d/.test(now.text) && shape(now.text) === shape(before.text)));
+  return now.text.startsWith(before.text) || (/\d/.test(now.text) && shape(now.text) === shape(before.text));
 }
 
 /** The texts that settle on screen, in order. A line that never settles comes out with from = to. */
 export function lines(report: TextReport): Line[] {
   const step = report.frames[1] ? report.frames[1].t - report.frames[0]!.t : 0.1;
-  const open = new Map<string, Line & { last: number }>();
-  const done: Line[] = [];
-  const read = readable(report);
-  const close = (key: string) => {
-    const line = open.get(key);
-    if (line) done.push({ text: line.text, from: round(line.from), to: round(line.to), size: Math.round(line.size), box: line.box.map(Math.round) as Box, color: line.color });
-    open.delete(key);
-  };
+  const { steady, readable } = settled(report);
+  let open: (Line & { last: Text; cutSeconds: number; most: number })[] = [];
+  const done: typeof open = [];
   for (const frame of report.frames) {
-    const seen = new Map<string, number>();
-    for (const t of frame.texts) {
-      // The same words twice in a frame are two lines (or a shadow of the first).
-      const n = (seen.get(t.text) ?? 0) + 1;
-      seen.set(t.text, n);
-      const key = `${n}|${t.text}`;
-      let line = open.get(key);
-      if (!line) {
-        const typed = [...open].find(([k, l]) => l.last < frame.t && !frame.texts.some((o) => o.text === l.text) && k.startsWith(`${n}|`) && grew(l, t));
-        if (typed) {
-          open.delete(typed[0]);
-          line = { ...typed[1], text: t.text };
-          open.set(key, line);
-        }
+    const free = new Set(open);
+    const next: typeof open = [];
+    const continues = (t: Text, fits: (l: (typeof open)[number]) => boolean) => {
+      const line = [...free].filter(fits).sort((a, b) => distance(a.last.box, t.box) - distance(b.last.box, t.box))[0];
+      if (line) free.delete(line);
+      return line;
+    };
+    // The same words twice are two lines: each goes on from the nearest.
+    const known = frame.texts.map((t) => continues(t, (l) => l.text === t.text));
+    frame.texts.forEach((t, i) => {
+      const line = known[i] ?? continues(t, (l) => grew(l.last, t)) ?? { text: t.text, from: frame.t, to: frame.t, size: t.size, box: t.box, last: t, cutSeconds: 0, most: 0 };
+      line.last = t;
+      line.text = t.text;
+      if (readable.has(t)) {
+        if (line.to <= line.from) Object.assign(line, { from: frame.t, box: t.box, size: t.size });
+        else line.box = [Math.min(line.box[0], t.box[0]), Math.min(line.box[1], t.box[1]), Math.max(line.box[2], t.box[2]), Math.max(line.box[3], t.box[3])];
+        line.to = frame.t + step;
+      } else if (steady.has(t) && t.shown > 0.2) {
+        line.cutSeconds += step;
+        line.most = Math.max(line.most, t.shown);
       }
-      if (!line) {
-        open.set(key, { text: t.text, from: frame.t, to: read.has(t) ? frame.t + step : frame.t, size: t.size, box: t.box, color: t.color, last: frame.t });
-        continue;
-      }
-      line.last = frame.t;
-      if (!read.has(t)) continue;
-      if (line.to <= line.from) {
-        Object.assign(line, { from: frame.t, box: t.box, size: t.size, color: t.color });
-      } else {
-        line.box = [Math.min(line.box[0], t.box[0]), Math.min(line.box[1], t.box[1]), Math.max(line.box[2], t.box[2]), Math.max(line.box[3], t.box[3])];
-      }
-      line.to = frame.t + step;
-    }
-    for (const [key, line] of [...open]) if (line.last < frame.t) close(key);
+      next.push(line);
+    });
+    done.push(...free);
+    open = next;
   }
-  for (const key of [...open.keys()]) close(key);
-  return done.sort((a, b) => a.from - b.from || a.box[1] - b.box[1]);
+  return [...done, ...open]
+    .map(({ text, from, to, size, box, cutSeconds, most }): Line => ({
+      text, from: round(from), to: round(to), size: Math.round(size), box: box.map(Math.round) as Box,
+      ...(to <= from && cutSeconds > 0 ? { cut: { shown: round(most), seconds: round(cutSeconds) } } : {}),
+    }))
+    .sort((a, b) => a.from - b.from || a.box[1] - b.box[1]);
 }
 
-export function textProblems(report: TextReport, safe: Safe, safeLevel: Problem["level"]): Problem[] {
-  const all = lines(report);
-  const settled = all.filter((l) => l.to > l.from);
-  const out: Problem[] = all.filter((l) => l.to <= l.from).map((l) => ({ level: "warning", what: `"${l.text}" (${l.from} s) never stays whole and opaque` }));
+/** `all` are the lines to judge: `lines(report)`, less the ones a still shows to be covered. */
+export function textProblems(report: TextReport, all: Line[], safe: Safe, safeLevel: Problem["level"]): Problem[] {
+  const read = all.filter((l) => l.to > l.from);
+  const out: Problem[] = all.filter((l) => l.to <= l.from).map((l) =>
+    l.cut && l.cut.seconds >= 0.5
+      ? { level: "error", what: `"${l.text}" (${l.from} s) is cut off: only ${Math.round(l.cut.shown * 100)} % of it shows, for ${l.cut.seconds} s` }
+      : { level: "warning", what: `"${l.text}" (${l.from} s) never stays whole and still` },
+  );
 
-  for (const l of settled) {
-    // Lines carry room for accents and descenders: judge where the letters are.
-    const [x0, y0, x1, y1] = letters(l.box);
+  for (const l of read) {
+    const [x0, y0, x1, y1] = l.box;
     const right = report.width - (safe.rail && y1 > safe.rail.y ? safe.rail.right : safe.right);
     const over = [
       y0 < safe.top && `${Math.ceil(safe.top - y0)} px too high`,
@@ -135,83 +162,139 @@ export function textProblems(report: TextReport, safe: Safe, safeLevel: Problem[
 
   // Lines that arrive together are read together.
   const grouped = new Set<Line>();
-  for (const l of settled) {
+  for (const l of read) {
     if (grouped.has(l)) continue;
-    const group = settled.filter((o) => !grouped.has(o) && Math.abs(o.from - l.from) <= 0.7 && Math.min(o.to, l.to) > Math.max(o.from, l.from));
+    const group = read.filter((o) => !grouped.has(o) && Math.abs(o.from - l.from) <= 0.7 && Math.min(o.to, l.to) > Math.max(o.from, l.from));
     for (const o of group) grouped.add(o);
-    const text = group.map((o) => o.text).join(" / ");
+    // A title set letter by letter is one word.
+    const word = group.length > 1 && group.every((o) => o.text.length === 1);
+    if (word) group.sort((a, b) => a.box[0] - b.box[0]);
+    const text = group.map((o) => o.text).join(word ? "" : " / ");
     const there = Math.max(...group.map((o) => o.to)) - Math.min(...group.map((o) => o.from));
-    const need = NOTICE_SECONDS + text.replace(/\s+/g, "").length / CHARACTERS_PER_SECOND;
+    const need = NOTICE_SECONDS + text.replace(/[\s/]+/g, "").length / CHARACTERS_PER_SECOND;
     if (there < need - 0.05) out.push({ level: "warning", what: `"${text}" stays ${round(there)} s; reading it takes about ${round(need)}` });
   }
-
-  // Frame by frame: two lines that slide in together only seem to cross when their paths are added up.
-  const read = readable(report);
-  const crossed = new Map<string, { from: number; frames: number }>();
-  for (const frame of report.frames) {
-    const there = frame.texts.filter((t) => read.has(t));
-    for (const [i, a] of there.entries()) {
-      for (const b of there.slice(i + 1)) {
-        const [p, q] = [letters(a.box), letters(b.box)];
-        if (a.text === b.text || Math.min(p[2], q[2]) <= Math.max(p[0], q[0]) || Math.min(p[3], q[3]) <= Math.max(p[1], q[1])) continue;
-        const key = `"${a.text}" and "${b.text}"`;
-        const seen = crossed.get(key) ?? { from: frame.t, frames: 0 };
-        crossed.set(key, { ...seen, frames: seen.frames + 1 });
-      }
-    }
-  }
-  for (const [pair, { from, frames }] of crossed) if (frames > 1) out.push({ level: "error", what: `${pair} overlap at ${round(from)} s` });
   return out;
 }
 
-/** Large text needs 3:1 (WCAG); under 2 it is all but gone. */
-const LOWEST_CONTRAST = 3;
+/** Pairs of texts whose letters cross for two samples or more, and when: a still says if both are seen. */
+export function crossings(report: TextReport): { a: Text; b: Text; t: number }[] {
+  const { readable } = settled(report);
+  const found = new Map<string, { a: Text; b: Text; t: number; frames: number }>();
+  for (const frame of report.frames) {
+    const there = frame.texts.filter((t) => readable.has(t) && !t.masked);
+    for (const [i, a] of there.entries()) {
+      for (const b of there.slice(i + 1)) {
+        // A shadow is the same text; two letters side by side touch and do not cross.
+        if (a.text === b.text || !cross(a, b)) continue;
+        const key = `${a.text}|${b.text}`;
+        const seen = found.get(key);
+        found.set(key, { a, b, t: frame.t, frames: (seen?.frames ?? 0) + 1 });
+      }
+    }
+  }
+  return [...found.values()].filter((f) => f.frames > 1).map(({ a, b, t }) => ({ a, b, t }));
+}
+
+function cross(a: Text, b: Text): boolean {
+  // Tilted alike, they are compared laid level.
+  const [p, q] = Math.abs(a.angle - b.angle) < 1 ? [a.turned, b.turned] : [a.box, b.box];
+  const share = (lo: 0 | 1) => {
+    const hi = (lo + 2) as 2 | 3;
+    return (Math.min(p[hi], q[hi]) - Math.max(p[lo], q[lo])) / Math.min(p[hi] - p[lo], q[hi] - q[lo]);
+  };
+  // A tenth of a long line can be a whole word: across, count the height of the letters.
+  const across = Math.min(p[2], q[2]) - Math.max(p[0], q[0]);
+  return share(1) > 0.15 && (share(0) > 0.25 || across > Math.min(p[3] - p[1], q[3] - q[1]) * 0.6);
+}
 
 /** Where to look at each line: the middle of its time, where it was then. */
-export function looks(report: TextReport): { line: Line; t: number; box: Box }[] {
-  const read = readable(report);
-  return lines(report).flatMap((line) => {
-    if (line.to <= line.from || !line.color) return [];
+export function looks(report: TextReport, all: Line[]): { line: Line; t: number; text: Text }[] {
+  const { readable } = settled(report);
+  return all.flatMap((line) => {
+    if (line.to <= line.from) return [];
     const middle = (line.from + line.to) / 2;
-    const near = report.frames.filter((f) => f.texts.some((t) => t.text === line.text && read.has(t))).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
-    const there = near?.texts.find((t) => t.text === line.text && read.has(t));
-    return near && there ? [{ line, t: near.t, box: letters(there.box) }] : [];
+    const inside = (t: Text) => t.text === line.text && readable.has(t) && t.box[0] >= line.box[0] - 1 && t.box[1] >= line.box[1] - 1 && t.box[2] <= line.box[2] + 1 && t.box[3] <= line.box[3] + 1;
+    const near = report.frames.filter((f) => f.texts.some(inside)).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
+    const text = near?.texts.find(inside);
+    return near && text ? [{ line, t: near.t, text }] : [];
   });
 }
 
 /**
- * `pixels` is the picture (rgb24, `width` across) where the letters are. What is not their colour is the
- * ground. Judged whole and then piece by piece: a line may run onto something of its own colour.
+ * A text on a still of the film. `hidden`: something drawn later covers it. `contrast`: the lowest of its
+ * colours against what is behind it, or behind the worst piece of it. Null when it cannot be told.
+ * `over`: another text that crosses it, whose letters are not to be taken for its own.
  */
-export function contrastProblem(line: Line, pixels: Uint8Array, width: number): Problem | null {
-  const height = Math.floor(pixels.length / 3 / width);
-  if (!line.color || height < 1) return null;
-  const own = luminance(line.color);
-  const ratios = Float32Array.from({ length: width * height }, (_, i) => {
-    const l = luminance([pixels[i * 3]!, pixels[i * 3 + 1]!, pixels[i * 3 + 2]!]);
-    return (Math.max(l, own) + 0.05) / (Math.min(l, own) + 0.05);
-  });
-  const between = (from: number, to: number): number => {
-    const all = ratios.filter((_, i) => i % width >= from && i % width < to);
-    // The heaviest letters leave a tenth of their box free: with less, the ground is their colour.
-    const ground = all.filter((r) => r > 1.15).sort();
-    return ground.length < all.length * 0.05 ? 1 : ground[Math.floor(ground.length / 2)]!;
+export function seen(text: Text, still: Still, over?: Box): { hidden: boolean; contrast: number; part: number | null } | null {
+  if (text.colors.length === 0) return null;
+  const clamp = (n: number, most: number) => Math.min(Math.max(Math.round(n), 0), most);
+  const [x0, x1] = [clamp(text.box[0], still.width), clamp(text.box[2], still.width)];
+  const [y0, y1] = [clamp(text.box[1], still.height), clamp(text.box[3], still.height)];
+  const room = Math.max(3, Math.round((text.box[3] - text.box[1]) * 0.33));
+  if (x1 - x0 < 3 || y1 - y0 < 3) return null;
+  const pixel = (x: number, y: number): Rgb => {
+    const i = (y * still.width + x) * 3;
+    return [still.data[i]!, still.data[i + 1]!, still.data[i + 2]!];
   };
-  const say = (ratio: number, where: string): Problem => ({ level: ratio < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind ${where}: contrast ${round(ratio)}, and it needs ${LOWEST_CONTRAST}` });
-  const whole = between(0, width);
-  if (whole < LOWEST_CONTRAST) return say(whole, "it");
-  // Wide enough to hold more than one stroke of a letter.
-  const piece = Math.max(8, Math.round(height * 0.8));
-  for (let from = 0; from + piece <= width; from += Math.max(4, Math.floor(piece / 2))) {
-    const ratio = between(from, from + piece);
-    if (ratio < 2) return say(ratio, `part of it (from ${Math.round((from / width) * 100)} % of its width)`);
+  const tilted = Math.abs(text.angle) > 3;
+  /** What is behind the letters between two columns: the strips just over and under them. */
+  const ground = (from: number, to: number): Rgb | null => {
+    const around: Rgb[] = [];
+    const rows = tilted ? [[y0, y1]] : [[Math.max(0, y0 - room), y0], [y1, Math.min(still.height, y1 + room)]];
+    for (const [top, end] of rows) for (let y = top!; y < end!; y++) for (let x = from; x < to; x++) around.push(pixel(x, y));
+    // Tilted, the letters are among the pixels: leave their colours out.
+    const free = tilted ? around.filter((p) => text.colors.every((c) => far(p, c) > 40)) : around;
+    if (free.length < around.length * 0.05 || free.length === 0) return tilted ? text.colors[0]! : null;
+    return free.sort((a, b) => luminance(a) - luminance(b))[Math.floor(free.length / 2)]!;
+  };
+  const drawn = (c: Rgb, behind: Rgb): Rgb => c.map((v, i) => v * Math.min(1, text.opacity) + behind[i]! * (1 - Math.min(1, text.opacity))) as Rgb;
+  const lowest = (behind: Rgb) => Math.min(...text.colors.map((c) => ratio(drawn(c, behind), behind)));
+
+  const behind = ground(x0, x1);
+  if (!behind) return null;
+  // A thick outline is what the letters are read against.
+  const outlined = text.outline && text.outline.width >= text.size * 0.04 ? text.outline.color : null;
+  const contrast = outlined ? Math.min(...text.colors.map((c) => ratio(c, outlined))) : lowest(behind);
+  // The other text's accents and descenders stick out of its box.
+  if (over) over = [over[0], over[1] - (over[3] - over[1]) * 0.35, over[2], over[3] + (over[3] - over[1]) * 0.35];
+  const letters: Rgb[] = [];
+  for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) if (!over || x < over[0] || x > over[2] || y < over[1] || y > over[3]) letters.push(pixel(x, y));
+  if (letters.length < 20) return { hidden: false, contrast, part: null };
+  const own = letters.filter((p) => text.colors.some((c) => far(p, drawn(c, behind)) < 60)).length / letters.length;
+  if (own < 0.015) return { hidden: true, contrast, part: null };
+  if (contrast < LOWEST_CONTRAST || outlined || tilted) return { hidden: false, contrast, part: null };
+  // Piece by piece: a line may run onto something of its own colour.
+  const piece = Math.max(8, y1 - y0);
+  for (let from = x0; from + piece <= x1; from += Math.max(4, Math.floor(piece / 2))) {
+    const local = ground(from, from + piece);
+    if (local && lowest(local) < 2) return { hidden: false, contrast: lowest(local), part: (from - x0) / (x1 - x0) };
   }
-  return null;
+  return { hidden: false, contrast, part: null };
+}
+
+export function contrastProblem(line: Line, look: { contrast: number; part: number | null }): Problem | null {
+  if (look.contrast >= LOWEST_CONTRAST) return null;
+  const where = look.part === null ? "it" : `part of it (from ${Math.round(look.part * 100)} % of its width)`;
+  return { level: look.contrast < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind ${where}: contrast ${round(look.contrast)}, and it needs ${LOWEST_CONTRAST}` };
 }
 
 function luminance(c: Rgb): number {
   const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as Rgb;
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function ratio(a: Rgb, b: Rgb): number {
+  const [l, m] = [luminance(a), luminance(b)];
+  return (Math.max(l, m) + 0.05) / (Math.min(l, m) + 0.05);
+}
+
+function far(a: Rgb, b: Rgb): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function distance(a: Box, b: Box): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
 /** What `inspect --json` of the engine found, as problems. A text without its font is not drawn at all. */
@@ -223,16 +306,12 @@ export function engineProblems(json: string): Problem[] {
   } catch {
     return [{ level: "error", what: `the engine could not inspect the film: ${json.trim().slice(0, 300) || "no output"}` }];
   }
-  return findings.map(({ severity, message, first_seconds }) =>
+  // Text at the edge is judged here, with how long it stays there.
+  return findings.filter((f) => !/^text ".*" is (cut off by|outside) the canvas/s.test(f.message)).map(({ severity, message, first_seconds }) =>
     message.startsWith("No match for")
       ? { level: "error", what: `${message} Its text is missing from the film (from ${round(first_seconds)} s): copy the font's .ttf or .otf into media/, and use the family name inside it` }
       : { level: severity === "error" ? "error" : "warning", what: `${message} (${round(first_seconds)} s)` },
   );
-}
-
-function letters([x0, y0, x1, y1]: Box): Box {
-  const h = y1 - y0;
-  return [x0, y0 + h * 0.2, x1, y1 - h * 0.2];
 }
 
 function round(n: number): number {

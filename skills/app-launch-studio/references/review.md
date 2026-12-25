@@ -23,7 +23,8 @@ A strip hides what lasts less than half a second. Around **every** transition, t
    wrong or vague, that is the first finding.
 2. **First three seconds.** Is there a reason to stay? Is the app on screen?
 3. **Story.** One idea. If the opening asks something, the end answers that and not something else. The
-   result of the flow is shown, not only its steps.
+   result of the flow is shown, not only its steps. Amounts, names and dates agree from one shot to the
+   next.
 4. **Reading.** One thing to look at in each moment. Text does not touch the phone, cross something that
    moves, or ask to be read while the action happens elsewhere. In an App Store preview the text is over
    the screen by design: it must cover whole rows, away from the action.
