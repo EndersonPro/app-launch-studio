@@ -344,6 +344,12 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     }
   }
 
+  // Widgets, share sheets and notification services have a plist of their own, with another name.
+  const infoPlists = files.filter((p) => /^ios\/[^/]+\/Info\.plist$/.test(p) && !/<key>NSExtension<\/key>|<key>EXAppExtensionAttributes<\/key>/.test(readSmall(join(root, p)) ?? ""));
+  for (const f of infoPlists) {
+    const name = await plistString(join(root, f), "CFBundleDisplayName");
+    if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
+  }
   for (const f of files.filter((p) => p.endsWith(".xcodeproj/project.pbxproj"))) {
     const text = readSmall(join(root, f), 5_000_000);
     for (const id of text ? bundleIdsFromPbxproj(text) : []) {
@@ -353,7 +359,12 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
       const v = new RegExp(`\\b${key} = "?([^";]+)"?;`).exec(text ?? "")?.[1]?.trim();
       return v && !v.includes("$") ? v : undefined;
     };
-    const shown = setting("INFOPLIST_KEY_CFBundleDisplayName");
+    // Every target has its settings: the app's id is the shortest, its widgets add a suffix to it.
+    const names = (text ?? "").split("buildSettings = {").map((block) => ({
+      name: /\bINFOPLIST_KEY_CFBundleDisplayName = "?([^";]+)"?;/.exec(block)?.[1]?.trim(),
+      id: /\bPRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/.exec(block)?.[1] ?? "",
+    }));
+    const shown = names.filter((n) => n.name && !n.name.includes("$")).sort((a, b) => (a.id.length || 999) - (b.id.length || 999))[0]?.name;
     const version = setting("MARKETING_VERSION");
     if (shown && !out.displayName) out.displayName = { value: shown, source: f };
     if (version && !out.version) out.version = { value: version, source: f };
@@ -364,10 +375,9 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     for (const id of text ? androidApplicationIds(text) : []) out.androidApplicationIds.push({ value: id, source: f });
   }
 
-  const infoPlists = files.filter((p) => /^ios\/[^/]+\/Info\.plist$/.test(p));
   for (const f of infoPlists) {
-    const name = (await plistString(join(root, f), "CFBundleDisplayName")) ?? (await plistString(join(root, f), "CFBundleName"));
-    if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
+    const name = await plistString(join(root, f), "CFBundleName");
+    if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleName)` };
   }
   // What only the README says. init.ts asks the owner to confirm it.
   const readme = files.find((p) => /^readme(\.md)?$/i.test(p));
@@ -402,6 +412,57 @@ function pngWidth(path: string): number {
   }
 }
 
+/**
+ * In a monorepo the e2e.com tests often live next to the app's folder, not in it (`../e2e/...`).
+ * Only those of the repository the app is tracked in, and only from folders that are not another app.
+ */
+async function besideTheApp(root: string): Promise<{ tests: { path: string; project: string }[]; total: number }> {
+  const none = { tests: [], total: 0 };
+  let repo = root;
+  while (!existsSync(join(repo, ".git"))) {
+    if (dirname(repo) === repo) return none;
+    repo = dirname(repo);
+  }
+  if (repo === root) return none;
+  // A folder that only happens to be under someone's repository is not part of it.
+  const tracked = await run(["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", root, "ls-files", "-z", "--", "."], { timeoutMs: 10_000, env: { GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" } });
+  if (tracked.code !== 0 || !tracked.stdout) return none;
+  const inApp = `${relative(repo, root)}/`;
+  const files = (await listFiles(repo)).filter((f) => !f.startsWith(inApp) && /\.e2e\.[cm]?[jt]sx?$|(^|\/)e2e\.config\.[cm]?[jt]s$/.test(f));
+  const known = new Map<string, boolean>();
+  const isApp = (dir: string, project: boolean) => {
+    const key = `${dir}:${project}`;
+    const found = known.get(key) ?? looksLikeAnApp(join(repo, dir), project);
+    known.set(key, found);
+    return found;
+  };
+  const projects = new Set(files.filter((f) => /^e2e\.config\./.test(basename(f))).map((f) => dirname(f)));
+  const shared = files.filter((f) => {
+    for (let dir = dirname(f); dir !== "."; dir = dirname(dir)) if (isApp(dir, projects.has(dir))) return false;
+    return true;
+  });
+  const found = classify(shared);
+  const here = (path: string) => relative(root, join(repo, path)) || ".";
+  return {
+    tests: found.e2eTests.map((t) => ({ path: here(t.path), project: here(t.project) })),
+    total: found.truncated.e2eTests ?? found.e2eTests.length,
+  };
+}
+
+/** An app or a package of its own. A test project has a package.json too, with development dependencies only. */
+function looksLikeAnApp(dir: string, testProject: boolean): boolean {
+  if (detectFramework(dir) !== "unknown") return true;
+  if (["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"].some((f) => existsSync(join(dir, f)))) return true;
+  const manifest = readSmall(join(dir, "package.json"));
+  if (manifest === null) return false;
+  if (!testProject) return true;
+  try {
+    return Object.keys((JSON.parse(manifest) as { dependencies?: object }).dependencies ?? {}).some((name) => name !== "e2e" && !name.startsWith("@e2e-dev/"));
+  } catch {
+    return true;
+  }
+}
+
 export async function discover(rootArg: string): Promise<Discovery> {
   const root = resolve(rootArg);
   const files = await listFiles(root);
@@ -411,6 +472,10 @@ export async function discover(rootArg: string): Promise<Discovery> {
     const text = readSmall(join(root, flow.path), 100_000);
     return { path: flow.path, ...(text ? maestroHeader(text) : {}) };
   });
+  const beside = await besideTheApp(root);
+  const inside = truncated.e2eTests ?? lists.e2eTests.length;
+  lists.e2eTests = [...lists.e2eTests, ...beside.tests].slice(0, FLOW_CAP);
+  if (inside + beside.total > FLOW_CAP) truncated.e2eTests = inside + beside.total;
   lists.e2eTests = lists.e2eTests.map((test) => ({ ...test, ...e2eTestHeader(readSmall(join(root, test.path), 200_000) ?? "") }));
   return {
     schemaVersion: 1,

@@ -166,3 +166,60 @@ describe("ad SDKs", () => {
     expect(adSdksIn("implementation 'com.google.android.gms:play-services-ads-lite:23.0.0'")).toEqual(["play-services-ads-lite"]);
   });
 });
+
+describe("an app inside a monorepo", () => {
+  const plist = (name: string, more = "") => `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleDisplayName</key><string>${name}</string>${more}</dict></plist>`;
+  /** A repository with these files; the app is in app/. */
+  const repoWith = (files: Record<string, string>, tracked = ".") => {
+    const repo = mkdtempSync(join(tmpdir(), "als-mono-"));
+    for (const [path, text] of Object.entries({ "app/pubspec.yaml": "name: orbit\n", ...files })) {
+      mkdirSync(join(repo, path, ".."), { recursive: true });
+      writeFileSync(join(repo, path), text);
+    }
+    Bun.spawnSync(["git", "init", "-q"], { cwd: repo });
+    Bun.spawnSync(["git", "add", tracked], { cwd: repo });
+    return join(repo, "app");
+  };
+  const config = "export default {}\n";
+  const t = (name: string) => `test('${name}', async () => {})\n`;
+  const mine = { "e2e/e2e.config.ts": config, "e2e/package.json": '{"devDependencies":{"e2e":"1"}}', "e2e/tests/share.e2e.ts": t("shares a list") };
+  const paths = async (app: string) => (await discover(app)).files.e2eTests.map((x) => x.path);
+
+  test("finds the tests beside it, and not those of another app", async () => {
+    const app = repoWith({
+      ...mine,
+      "other/pubspec.yaml": "name: other\n", "other/e2e/e2e.config.ts": config, "other/e2e/x.e2e.ts": t("x"),
+      "web/package.json": '{"dependencies":{"next":"1"}}', "web/e2e.config.ts": config, "web/w.e2e.ts": t("w"),
+      "site/package.json": "{}", "site/e2e/e2e.config.ts": config, "site/e2e/s.e2e.ts": t("s"),
+      "droid/build.gradle": "", "droid/e2e/e2e.config.ts": config, "droid/e2e/d.e2e.ts": t("d"),
+    });
+    expect((await discover(app)).files.e2eTests).toEqual([{ path: "../e2e/tests/share.e2e.ts", project: "../e2e", name: "shares a list", films: false }]);
+  });
+
+  test("a config at the top does not bring in another app's tests", async () => {
+    const app = repoWith({ "e2e.config.ts": config, "tests/a.e2e.ts": t("a"), "other/pubspec.yaml": "name: o\n", "other/tests/b.e2e.ts": t("b") });
+    expect(await paths(app)).toEqual(["../tests/a.e2e.ts"]);
+  });
+
+  test("another app's many tests do not push out this one's, and the count covers both places", async () => {
+    const many = (dir: string, n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${dir}/t${i}.e2e.ts`, t("t")]));
+    const crowded = repoWith({ ...mine, "admin/pubspec.yaml": "name: a\n", "admin/e2e/e2e.config.ts": config, ...many("admin/e2e", 105) });
+    expect(await paths(crowded)).toEqual(["../e2e/tests/share.e2e.ts"]);
+    const both = await discover(repoWith({ ...mine, ...many("e2e/tests", 70), "app/e2e/e2e.config.ts": config, ...many("app/e2e", 60) }));
+    expect(both.files.e2eTests).toHaveLength(100);
+    expect(both.truncated.e2eTests).toBe(131);
+  });
+
+  test("a repository the app is not part of is left alone", async () => {
+    expect(await paths(repoWith(mine, "e2e"))).toEqual([]);
+  });
+
+  test("its name is the app's, not that of an extension", async () => {
+    const target = (id: string, name: string) => `buildSettings = {\nINFOPLIST_KEY_CFBundleDisplayName = ${name};\nPRODUCT_BUNDLE_IDENTIFIER = ${id};\n};\n`;
+    const project = target("dev.orbit.app.Widget", "OrbitWidget") + target("dev.orbit.app", "OrbitApp");
+    const notify = { "app/ios/Notify/Info.plist": plist("Notify", "<key>NSExtension</key><dict/>"), "app/ios/Runner.xcodeproj/project.pbxproj": project };
+    const name = async (files: Record<string, string>) => (await discover(repoWith(files))).facts.displayName?.value;
+    expect(await name({ ...notify, "app/ios/Runner/Info.plist": plist("Orbit") })).toBe("Orbit");
+    expect(await name(notify)).toBe("OrbitApp");
+  });
+});
