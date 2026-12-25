@@ -17,7 +17,7 @@
  * exists it only refreshes those two (after a recapture); it never touches src/. `screen` writes the
  * recording's own frame at a moment, at full size, to measure areas on. `strip` and `frame` write stills to out/ for
  * review. `check` finds missing fonts and pictures and reads the film's text without rendering: margins of
- * the destination, time to read, size, overlaps. `render` writes out/<name>.mp4, out/<name>.png (contact sheet) and, where the
+ * the destination, time to read, size, contrast, overlaps. `render` writes out/<name>.mp4, out/<name>.png (contact sheet) and, where the
  * platform covers part of the picture, out/<name>-covered.png, and runs QA and `check`.
  *
  * `--for` says where the film is published (lib/destinations.ts); it sets the size and what `check`
@@ -28,8 +28,8 @@
  * hash to approval.json, so a film rendered differently afterwards is a draft again. Exit 0 when it worked and QA
  * passed, 1 otherwise, 2 on bad arguments.
  */
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
-import { homedir } from "node:os";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
 import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
@@ -39,7 +39,7 @@ import { extractFrame } from "./lib/media.ts";
 import { loudnessOf, qa } from "./lib/qa.ts";
 import { contactSheet } from "./lib/stills.ts";
 import { run } from "./lib/run.ts";
-import { engineProblems, lines, type Problem, textProblems, type TextReport } from "./lib/texts.ts";
+import { contrastProblem, engineProblems, lines, looks, type Problem, textProblems, type TextReport } from "./lib/texts.ts";
 import { loadCaptures } from "./lib/captures.ts";
 
 const SKILL = resolve(import.meta.dir, "..");
@@ -148,7 +148,37 @@ async function checkText(dir: string, binary: string): Promise<{ texts: unknown[
   }
   const report = JSON.parse(r.stdout) as TextReport;
   const place = DESTINATIONS[where ?? "social"];
-  return { texts: lines(report), problems: [...problems, ...textProblems(report, place.safe, where ? place.safeLevel : "warning")] };
+  problems.push(...textProblems(report, place.safe, where ? place.safeLevel : "warning"), ...(await contrast(dir, binary, report)));
+  return { texts: lines(report), problems };
+}
+
+/** Each line against the picture behind it, from a still of the film in the middle of its time. */
+async function contrast(dir: string, binary: string, report: TextReport): Promise<Problem[]> {
+  const all = looks(report);
+  if (all.length === 0) return [];
+  const work = mkdtempSync(join(tmpdir(), "als-look-"));
+  try {
+    const times = [...new Set(all.map((l) => `${l.t}s`))];
+    const drawn = await run([binary, "frame", times.join(","), "-o", work], { cwd: dir, timeoutMs: 600_000 });
+    if (drawn.code !== 0) throw new Error(`could not draw stills to check the text: ${drawn.stderr.trim().slice(-600)}`);
+    const found = await Promise.all(
+      all.map(async ({ line, t, box }) => {
+        const [x0, y0] = [Math.max(0, Math.floor(box[0])), Math.max(0, Math.floor(box[1]))];
+        const [w, h] = [Math.min(report.width, Math.ceil(box[2])) - x0, Math.min(report.height, Math.ceil(box[3])) - y0];
+        if (w < 2 || h < 2) return null;
+        // One still has its name; several are named by their time.
+        const names = readdirSync(work).filter((f) => f.endsWith(".png"));
+        const still = names.length === 1 ? names[0]! : `${t}s.png`;
+        const raw = join(work, `${crypto.randomUUID()}.rgb`);
+        const cut = await run(["ffmpeg", "-v", "error", "-i", join(work, still), "-vf", `crop=${w}:${h}:${x0}:${y0}`, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", raw], { timeoutMs: 60_000 });
+        if (cut.code !== 0) throw new Error(`could not read the still at ${t}s: ${cut.stderr.trim()}`);
+        return contrastProblem(line, new Uint8Array(await Bun.file(raw).arrayBuffer()));
+      }),
+    );
+    return found.filter((p) => p !== null);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 }
 
 function sources(dir: string): string[] {

@@ -12,12 +12,13 @@ export interface Problem {
 }
 
 type Box = [number, number, number, number];
+type Rgb = [number, number, number];
 
 export interface TextReport {
   seconds: number;
   width: number;
   height: number;
-  frames: { t: number; texts: { text: string; size: number; box: Box; shown: number; opacity: number }[] }[];
+  frames: { t: number; texts: { text: string; size: number; box: Box; shown: number; opacity: number; color: Rgb | null }[] }[];
 }
 
 /** One text from when it has fully arrived until it starts to leave. */
@@ -29,6 +30,7 @@ export interface Line {
   size: number;
   /** Everywhere it was while it could be read. */
   box: Box;
+  color: Rgb | null;
 }
 
 /** Slower than people read subtitles (about 17 characters a second): the picture competes. */
@@ -45,7 +47,7 @@ export function lines(report: TextReport): Line[] {
   const done: Line[] = [];
   const close = (key: string) => {
     const line = open.get(key);
-    if (line) done.push({ text: line.text, from: round(line.from), to: round(line.to), size: Math.round(line.size), box: line.box.map(Math.round) as Box });
+    if (line) done.push({ text: line.text, from: round(line.from), to: round(line.to), size: Math.round(line.size), box: line.box.map(Math.round) as Box, color: line.color });
     open.delete(key);
   };
   for (const frame of report.frames) {
@@ -57,13 +59,13 @@ export function lines(report: TextReport): Line[] {
       const key = `${n}|${t.text}`;
       const line = open.get(key);
       if (!line) {
-        open.set(key, { text: t.text, from: frame.t, to: readable(t) ? frame.t + step : frame.t, size: t.size, box: t.box, last: frame.t });
+        open.set(key, { text: t.text, from: frame.t, to: readable(t) ? frame.t + step : frame.t, size: t.size, box: t.box, color: t.color, last: frame.t });
         continue;
       }
       line.last = frame.t;
       if (!readable(t)) continue;
       if (line.to <= line.from) {
-        Object.assign(line, { from: frame.t, box: t.box, size: t.size });
+        Object.assign(line, { from: frame.t, box: t.box, size: t.size, color: t.color });
       } else {
         line.box = [Math.min(line.box[0], t.box[0]), Math.min(line.box[1], t.box[1]), Math.max(line.box[2], t.box[2]), Math.max(line.box[3], t.box[3])];
       }
@@ -123,6 +125,39 @@ export function textProblems(report: TextReport, safe: Safe, safeLevel: Problem[
   }
   for (const [pair, { from, frames }] of crossed) if (frames > 1) out.push({ level: "error", what: `${pair} overlap at ${round(from)} s` });
   return out;
+}
+
+/** Large text needs 3:1 (WCAG); under 2 it is all but gone. */
+const LOWEST_CONTRAST = 3;
+
+/** Where to look at each line: the middle of its time, where it was then. */
+export function looks(report: TextReport): { line: Line; t: number; box: Box }[] {
+  return lines(report).flatMap((line) => {
+    if (line.to <= line.from || !line.color) return [];
+    const middle = (line.from + line.to) / 2;
+    const near = report.frames.filter((f) => f.texts.some((t) => t.text === line.text && readable(t))).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
+    const there = near?.texts.find((t) => t.text === line.text && readable(t));
+    return near && there ? [{ line, t: near.t, box: letters(there.box) }] : [];
+  });
+}
+
+/** `pixels` is the picture (rgb24) under and around the letters: most of it is the ground. */
+export function contrastProblem(line: Line, pixels: Uint8Array): Problem | null {
+  if (!line.color || pixels.length < 3) return null;
+  const own = luminance(line.color);
+  const ratios: number[] = [];
+  for (let i = 0; i + 2 < pixels.length; i += 3) {
+    const l = luminance([pixels[i]!, pixels[i + 1]!, pixels[i + 2]!]);
+    ratios.push((Math.max(l, own) + 0.05) / (Math.min(l, own) + 0.05));
+  }
+  const ratio = ratios.sort((a, b) => a - b)[Math.floor(ratios.length / 2)]!;
+  if (ratio >= LOWEST_CONTRAST) return null;
+  return { level: ratio < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind it: contrast ${round(ratio)}, and it needs ${LOWEST_CONTRAST}` };
+}
+
+function luminance(c: Rgb): number {
+  const [r, g, b] = c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as Rgb;
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
 /** What `inspect --json` of the engine found, as problems. A text without its font is not drawn at all. */

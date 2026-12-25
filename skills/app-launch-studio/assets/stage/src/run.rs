@@ -49,8 +49,8 @@ pub fn run<V: Video + Send + Sync>(film: &V, folder: impl AsRef<FsPath>, sound: 
 }
 
 /// Every text on screen, ten times a second, as JSON: `{seconds, width, height, frames: [{t,
-/// texts: [{text, size, box: [x0, y0, x1, y1], shown, opacity}]}]}`. `shown` is how much of it its
-/// clips let through. Text inside the recording is a picture, not text: it is not listed.
+/// texts: [{text, size, box: [x0, y0, x1, y1], shown, opacity, color}]}]}`. `shown` is how much of it
+/// its clips let through; `color` is null for a gradient. Text inside the recording is a picture, not text: it is not listed.
 fn texts<V: Video + Send + Sync>(film: &V, options: &RenderOptions<'_, '_>) -> Result<String, String> {
     let mut preview = Previewer::new(film, options).map_err(|e| e.to_string())?;
     let total = preview.timeline_report().duration_frames;
@@ -111,8 +111,12 @@ fn walk(group: &usvgr::Group, opacity: f32, window: Box4, out: &mut Vec<serde_js
                 let size = spans.map(|s| s.font_size().get()).fold(0.0f32, f32::max) * m.ky.hypot(m.sy);
                 let fill = text.chunks().iter().flat_map(|c| c.spans())
                     .filter_map(|s| s.fill().map(|f| f.opacity().get())).fold(0.0f32, f32::max);
+                let color = text.chunks().iter().flat_map(|c| c.spans()).find_map(|s| match s.fill()?.paint() {
+                    usvgr::Paint::Color(c) => Some([c.red, c.green, c.blue]),
+                    _ => None,
+                });
                 out.push(serde_json::json!({
-                    "text": content, "size": size, "box": whole,
+                    "color": color, "text": content, "size": size, "box": whole,
                     "shown": area(meet(whole, window)) / area(whole), "opacity": opacity * fill,
                 }));
             }

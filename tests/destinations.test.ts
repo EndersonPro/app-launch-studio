@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Delivered, DESTINATIONS, deliveryProblems, filmSize, isDestination, parseDelivered, storeSourceProblems } from "../skills/app-launch-studio/scripts/lib/destinations.ts";
-import { engineProblems, lines, textProblems, type TextReport } from "../skills/app-launch-studio/scripts/lib/texts.ts";
+import { contrastProblem, engineProblems, lines, looks, textProblems, type TextReport } from "../skills/app-launch-studio/scripts/lib/texts.ts";
 
 const good: Delivered = {
   seconds: 20, fps: 30, bytes: 20e6,
@@ -65,7 +65,7 @@ describe("the film's text", () => {
     seconds, width: 1080, height: 1920,
     frames: Array.from({ length: Math.round(seconds * 10) }, (_, i) => i / 10).map((t) => ({
       t,
-      texts: texts.filter((x) => t >= x.from - 1e-6 && t < x.to - 1e-6).map(({ from: _f, to: _t, ...x }) => ({ text: "Hola", size: 90, box: [200, 600, 700, 700], shown: 1, opacity: 1, ...x }) as Text),
+      texts: texts.filter((x) => t >= x.from - 1e-6 && t < x.to - 1e-6).map(({ from: _f, to: _t, ...x }) => ({ text: "Hola", size: 90, box: [200, 600, 700, 700], shown: 1, opacity: 1, color: [255, 255, 255], ...x }) as Text),
     })),
   });
   const { safe } = DESTINATIONS.ad;
@@ -74,7 +74,7 @@ describe("the film's text", () => {
     const report = film(4, { from: 1, to: 3 });
     // It slides in for 0.2 s.
     for (const i of [10, 11]) report.frames[i]!.texts[0]!.shown = 0.4;
-    expect(lines(report)).toEqual([{ text: "Hola", from: 1.2, to: 3, size: 90, box: [200, 600, 700, 700] }]);
+    expect(lines(report)).toEqual([{ text: "Hola", from: 1.2, to: 3, size: 90, box: [200, 600, 700, 700], color: [255, 255, 255] }]);
     expect(textProblems(report, safe, "error")).toEqual([]);
   });
 
@@ -100,6 +100,15 @@ describe("the film's text", () => {
     expect(textProblems(film(4, { from: 0, to: 4 }, { from: 0, to: 4, text: "Adiós", box: [300, 640, 700, 740] }), safe, "error")).toMatchObject([{ level: "error", what: '"Hola" and "Adiós" overlap at 0 s' }]);
     // Lines set close share the room for accents, not the letters; a shadow is the same text.
     expect(textProblems(film(4, { from: 0, to: 4 }, { from: 0, to: 4, text: "Adiós", box: [200, 680, 700, 780] }, { from: 0, to: 4, box: [204, 604, 704, 704] }), safe, "error")).toEqual([]);
+  });
+
+  test("text is compared with what is behind most of it", () => {
+    const [look] = looks(film(4, { from: 1, to: 3 }));
+    expect(look).toMatchObject({ t: 2, box: [200, 620, 700, 680] });
+    const ground = (r: number, g: number, b: number) => new Uint8Array(Array.from({ length: 100 }, (_, i) => (i < 30 ? [255, 255, 255] : [r, g, b])).flat());
+    expect(contrastProblem(look!.line, ground(21, 24, 28))).toBeNull();
+    expect(contrastProblem(look!.line, ground(240, 240, 240))).toMatchObject({ level: "error" });
+    expect(contrastProblem(look!.line, ground(160, 160, 160))).toMatchObject({ level: "warning" });
   });
 
   test("a line that slides through where another one was does not overlap it", () => {

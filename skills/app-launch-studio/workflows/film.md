@@ -66,7 +66,8 @@ bottom third of the picture is covered. Then `check` until it has no errors.
    is a finished film of a made-up app: read it for how the parts fit, and take none of its idea,
    colours, camera or music.
 6. **Look, fix, repeat:** `bun scripts/film.ts check <film-dir>` lists what is wrong without rendering:
-   a missing font or picture, and text that is covered, too brief, too small or over other text.
+   a missing font or picture, and text that is covered, too brief, too small, over other text, or too close in colour to what is
+   behind it.
    `strip <film-dir> -n 24` and `frame <film-dir> 1.2s,9.4s` show the rest. Use the checklist below.
 7. **Render:** `bun scripts/film.ts render <film-dir>` writes the MP4 and a contact sheet and
    runs QA and `check`. For an ad or a post, `out/<name>-covered.png` greys out what the platform

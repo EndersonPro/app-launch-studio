@@ -17,7 +17,7 @@ const BEAT: f32 = 0.5; // 120 bpm
 const SHARE: f32 = 3.0;
 const JOINED: f32 = 4.5;
 const FRIENDS: f32 = 5.0; // one per beat from here
-const LAND: f32 = 7.5;
+const LAND: f32 = 7.2;
 const CARD: f32 = 9.5;
 const SECONDS: f32 = 14.0;
 
@@ -45,8 +45,10 @@ impl Film {
         scene.add(Node::light(Light::directional(Rgb::hex(0xfff2dd), 2.6, vec3(-1.4, 2.0, 3.0))));
         let shot = |at, target, distance, azimuth, elevation| Shot { at, target, distance, azimuth, elevation, roll: 0., blur: 0. };
         let path = Path::new(30.0, vec![
-            // Close, on the button it will press; then back, to make room for the friends.
-            shot(0.0, phone.point(0.5, 0.62, 0.), 2.5, -16., 4.),
+            // The whole phone, low, with the title above it; then in to the button it will press, and
+            // back, to make room for the friends.
+            shot(0.0, vec3(0.05, 0.30, 0.), 4.3, -22., 3.),
+            shot(1.8, vec3(0.03, 0.27, 0.), 4.0, -18., 3.),
             shot(SHARE, phone.point(0.5, 0.72, 0.), 2.2, -8., 2.),
             shot(FRIENDS, phone.point(0.5, 0.42, 0.), 2.5, 14., -4.),
             shot(LAND, phone.point(0.5, 0.42, 0.), 2.7, 20., -6.),
@@ -97,29 +99,29 @@ impl Video for Film {
             }
         }
         // At the end the phone sinks and leaves the ground to the closing card.
-        scene[self.phone.node].position.y -= 2.8 * ramp(t, CARD, CARD + 0.7);
+        scene[self.phone.node].position.y -= 2.8 * ramp(t, CARD - 0.1, CARD + 0.5);
         let image = self.renderer.render(&scene, &camera);
         // Where the finger lands, as the camera sees it.
         let finger = self.play.take.touched(1)
             .and_then(|(x, y)| camera.project(self.phone.point(x, y, 0.), Self::WIDTH as f32, Self::HEIGHT as f32));
         let press = (t - SHARE + 0.1) / 0.4;
-        let closing = arrive(t, CARD + 0.6, CARD + 1.1);
+        let closing = arrive(t, CARD + 0.25, CARD + 0.75);
         fframes::svgr!(<svg xmlns="http://www.w3.org/2000/svg" width={Self::WIDTH} height={Self::HEIGHT}>
             <rect width={Self::WIDTH} height={Self::HEIGHT} fill={NIGHT} />
             <image href={image.href()} x="0" y="0" width={Self::WIDTH} height={Self::HEIGHT} />
             {finger.filter(|_| (0.0..1.0).contains(&press)).map(|p| fframes::svgr!(
                 <circle cx={p.x} cy={p.y} r={30. + 60. * press} fill="none" stroke={NIGHT} stroke-width="6" opacity={1. - press} />
             )).unwrap_or_default()}
-            {line(t, 0.1, 2.4, 330., 84., "Your list is lonely.")}
-            {line(t, LAND + 0.3, CARD - 0.1, 330., 84., "Now it has friends.")}
+            {line(t, -0.4, 1.7, 330., 84., "Your list is lonely.")}
+            {line(t, LAND + 0.3, CARD - 0.4, 330., 84., "Now it has friends.")}
             // The store's icon and the full store name, long enough to find it in a search.
             <g opacity={closing}>
                 <defs><clipPath id="icon"><rect x="90" y="560" width="240" height="240" rx="53" /></clipPath></defs>
                 <image href="icon.png" x="90" y="560" width="240" height="240" clip-path="url(#icon)" />
             </g>
-            {line(t, CARD + 0.7, SECONDS, 960., 150., "Orbit")}
-            {line(t, CARD + 0.8, SECONDS, 1060., 78., "Shared Tasks")}
-            {line(t, CARD + 1.1, SECONDS, 1200., 54., "On the App Store")}
+            {line(t, CARD + 0.3, SECONDS, 960., 150., "Orbit")}
+            {line(t, CARD + 0.4, SECONDS, 1060., 78., "Shared Tasks")}
+            {line(t, CARD + 0.7, SECONDS, 1200., 54., "On the App Store")}
         </svg>)
     }
 }
