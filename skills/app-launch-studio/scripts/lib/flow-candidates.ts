@@ -1,5 +1,6 @@
 /** The app's own tests as candidate flows, and the owner's choices as app.yaml scenarios. */
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { basename, extname, join, relative } from "node:path";
 import type { Discovery } from "../discover.ts";
 
@@ -70,7 +71,7 @@ function freeId(path: string, taken: string[]): string {
 
 /** A recording that exists already, as a scenario. */
 export function importScenario(file: string, benefit: string, options: { configDir: string; taken: string[] }): ScenarioDraft {
-  return { id: freeId(file, options.taken), description: stem(file).replace(/[-_]+/g, " "), benefit: benefit.trim(), runner: "import", file: relative(options.configDir, file) };
+  return { id: freeId(file, options.taken), description: stem(file).replace(/[-_]+/g, " "), benefit: benefit.trim(), runner: "import", file: relative(realpathSync(options.configDir), realpathSync(file)) };
 }
 
 /** One choice as a scenario, or why it cannot be one yet. */

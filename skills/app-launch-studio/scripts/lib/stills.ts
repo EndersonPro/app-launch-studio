@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { run } from "./run.ts";
 
 /** A grid of `count` evenly spaced frames, for human review. */
-export async function contactSheet(video: string, out: string, duration: number, count = 8, cols = 4, thumbWidth = 480): Promise<void> {
+export async function contactSheet(video: string, out: string, duration: number, count = 8, cols = 4, thumbWidth = 480, filter = ""): Promise<void> {
   const fps = count / Math.max(duration, 0.1);
   const rows = Math.ceil(count / cols);
   const partial = out.replace(/\.png$/, ".partial.png");
   rmSync(partial, { force: true });
   const r = await run(
-    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", video, "-vf", `fps=${fps.toFixed(4)},scale=${thumbWidth}:-2,tile=${cols}x${rows}:padding=8:margin=8:color=0x888888`, "-frames:v", "1", partial],
+    ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", video, "-vf", `fps=${fps.toFixed(4)},${filter ? `${filter},` : ""}scale=${thumbWidth}:-2,tile=${cols}x${rows}:padding=8:margin=8:color=0x888888`, "-frames:v", "1", partial],
     { timeoutMs: 120_000 },
   );
   if (r.code !== 0 || !existsSync(partial)) {

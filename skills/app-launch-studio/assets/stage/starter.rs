@@ -2,11 +2,11 @@
 //! toolchain, not to be the film. Replace the ground, the light, the camera path, the type and
 //! the sound with a direction made for this app (workflows/film.md).
 use fframes::{
-    AudioMap, AudioTimestamp::{Eof, Second}, AudioTrack, Color, Duration, FFramesContext, Frame,
-    MediaDirectory, MediaProcessingOptions, Svgr, Video, three_d::*,
+    AudioMap, AudioTimestamp::{Eof, Second}, AudioTrack, Color, Duration, FFramesContext, Frame, Svgr,
+    Video, three_d::*,
 };
 use stage::{Mix, Path, Phone, PhoneLook, Playback, Shot, Take};
-use std::{path::PathBuf, process::ExitCode, sync::Arc};
+use std::{process::ExitCode, sync::Arc};
 
 const SECONDS: f32 = 6.0;
 
@@ -36,8 +36,8 @@ impl Film {
 
 impl Video for Film {
     const FPS: usize = 30;
-    const WIDTH: usize = 1080;
-    const HEIGHT: usize = 1920;
+    const WIDTH: usize = FILM_WIDTH;
+    const HEIGHT: usize = FILM_HEIGHT;
     const BACKGROUND_COLOR: Color = Color::rgb(128, 128, 128);
     fn duration(&self) -> Duration<'_> {
         Duration::Seconds(SECONDS)
@@ -58,30 +58,16 @@ impl Video for Film {
     }
 }
 
-fn run() -> Result<ExitCode, String> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let take = Take::load(&folder, "SCENARIO_ID")?;
+fn sound() -> fframes::AudioData<'static> {
     let mut mix = Mix::new(SECONDS);
     mix.tap(0.5, 0.6);
-    let files = MediaDirectory::read_folder(folder.join("media")).map_err(|e| e.to_string())?;
-    let media = files
-        .process_media_source_with_options(MediaProcessingOptions { decode_video_audio: false })
-        .map_err(|e| e.to_string())?
-        .with_audio("mix", mix.finish(0.5));
-    let options = fframes::RenderOptions {
-        media: Some(&media),
-        video_encoder_options: fframes::EncoderOptions {
-            preferred_encoder: Some("libx264"),
-            codec_params: Some(&[("crf", "17"), ("preset", "medium")]),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    Ok(fframes::cli::new(&Film::new(&take)?, options).run())
+    mix.finish(0.5)
 }
 
 fn main() -> ExitCode {
-    run().unwrap_or_else(|error| {
+    let folder = env!("CARGO_MANIFEST_DIR");
+    let made = Take::load(folder, "SCENARIO_ID").and_then(|take| stage::run(&Film::new(&take)?, folder, sound()));
+    made.unwrap_or_else(|error| {
         eprintln!("{error}");
         ExitCode::FAILURE
     })

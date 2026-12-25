@@ -1,7 +1,7 @@
 # App Launch Studio
 
 An [Agent Skill](https://docs.claude.com/en/docs/claude-code/skills) that turns a real mobile
-app into 3D launch videos. It reads the app's repo to understand the product and its design
+app into 3D launch videos, ads and App Store previews. It reads the app's repo to understand the product and its design
 system, helps the owner choose which flows to show, records them on the iOS Simulator, and
 directs a film made for that app: the recording on a modelled phone, a camera that travels
 around it, and pieces of the interface that rise off the glass. Everything renders locally with
@@ -22,10 +22,25 @@ Every frame of the app is a real recording. The skill does not mock up UI or inv
    [agent-device](https://github.com/callstack/agent-device). It finds the named moments in the
    footage, and `--repeat` proves that two takes match.
 5. **Film.** Proposes one idea that belongs to this app, then writes it as a small Rust program
-   on a shared base that has no style of its own. It reviews stills, renders the video and runs
-   QA (format, black or frozen pictures, sound).
+   on a shared base that has no style of its own. It checks the text (is it covered, is there time to
+   read it), renders the video, runs QA (format, colours, black or frozen pictures, sound) and has it
+   reviewed.
 6. **Approve.** The film is a draft until the owner approves it. The approval stands for that
    exact video.
+
+## Where the video goes
+
+You say where it will be published, and the film is made and checked for it:
+
+| | Size | |
+|---|---|---|
+| App Store preview | 886x1920 | Only the app's own screen, as Apple requires, 15 to 30 s |
+| Ad | 1080x1920 | Clear of what TikTok, Reels and Shorts draw on top |
+| Social | 1080x1920 | |
+| Feed | 1080x1350 | |
+| Web | 1920x1080 | Your page, YouTube, Product Hunt |
+
+One film can start from another, reframed for the new place.
 
 ## Install
 
@@ -49,8 +64,7 @@ Only for some ways of filming: Node 22.22.3 or later (e2e.com tests), agent-devi
 Maestro (Maestro flows).
 
 The first film compiles the engine, which takes a minute or two and needs a connection; after
-that a render takes seconds. Portrait (9:16) is the format that has been proven. Android is not
-supported yet.
+that a render takes seconds. Android is not supported yet.
 
 ## Ground rules
 

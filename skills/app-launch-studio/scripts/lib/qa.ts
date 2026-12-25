@@ -33,6 +33,8 @@ export interface QaReport {
 export const MAX_BLACK_SECONDS = 0.5;
 /** A still picture longer than this fails: a launch film should not stall. */
 export const MAX_FREEZE_SECONDS = 3;
+/** Except the closing card, which holds until the name and the call to action are read. */
+export const MAX_CLOSING_FREEZE_SECONDS = 5;
 
 /**
  * blackdetect's pixel threshold (fraction of the luma range): low, so a dark brand ground is
@@ -76,7 +78,7 @@ export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
     }
   }
   const longBlack = black.filter((b) => b.duration > MAX_BLACK_SECONDS);
-  const longFreeze = frozen.filter((f) => f.duration > MAX_FREEZE_SECONDS);
+  const longFreeze = frozen.filter((f) => f.duration > (f.end >= video.duration - 0.1 ? MAX_CLOSING_FREEZE_SECONDS : MAX_FREEZE_SECONDS));
   const audio = expect.audio ? await audioLevel(file) : undefined;
   const checks = [
     { name: "resolution", passed: video.width === expect.width && video.height === expect.height, detail: `${video.width}x${video.height} (expected ${expect.width}x${expect.height})` },

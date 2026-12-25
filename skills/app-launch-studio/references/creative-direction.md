@@ -14,7 +14,9 @@ Pick the shape that fits what the app does. Do not reuse the last film's.
 | Reveal | a held beat → the interface → closing | The interface is beautiful on its own. |
 | Benefit, proof | the benefit → shown → shown again → closing | Two strong benefits can be shown. |
 
-One idea per film, 15 to 25 seconds. Show the result of the flow, not only the steps.
+One idea per film, 15 to 25 seconds. Show the result of the flow, not only the steps. The first
+three seconds decide whether the rest is seen: start on the question, the gesture or the most striking
+picture, never on a logo or an empty ground.
 
 ## Copy
 
@@ -36,6 +38,7 @@ One idea per film, 15 to 25 seconds. Show the result of the flow, not only the s
 ## Sound
 
 - The interaction can be felt: a soft tap under a button, light clicks under real typing.
+- Most people watch muted first: the film must work without sound, and be better with it.
 - Effects sit under the picture. A whoosh between two views of the same phone sounds like a
   mistake; silence is often better. Listen to the film without it once.
 - Music is synthesised in the film or a track the owner has the licence for.

@@ -156,4 +156,16 @@ impl Playback {
         let picture = frame.video_frame_at(ctx, &self.take.file, self.take.shown(self.raw(t)), None)?;
         Some(fframes::three_d::Texture::from_image(&picture.into_image()))
     }
+
+    /// The picture at film second `t`, flat: for a film that shows the recording itself
+    /// (`<image href={picture.href()} .../>`), as the App Store asks.
+    pub fn flat<'a>(
+        &self,
+        frame: &fframes::Frame,
+        ctx: &fframes::FFramesContext<'a, '_>,
+        t: f32,
+    ) -> Option<fframes::media::ImageData<'a>> {
+        use fframes::FFramesSyncedVideoFrame;
+        Some(frame.video_frame_at(ctx, &self.take.file, self.take.shown(self.raw(t)), None)?.into_image())
+    }
 }

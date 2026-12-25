@@ -273,8 +273,8 @@ Check these during onboarding and plan around them before the first capture:
 
 ## 6. Ask, once
 
-Group only what the repo could not answer. Usually that means: the goal and channel of the
-video, the commercial language, comparisons with competitors, use of a mascot or characters,
+Group only what the repo could not answer. Usually that means: the goal of the video and where it is
+published (App Store page, ads, social, web: [film](film.md)), the commercial language, comparisons with competitors, use of a mascot or characters,
 how the developer runs the app for demos (step 4), and confirmation of the [P] items and of what
 `init.ts` listed. Ask it together with the choice of flows (step 5), so the owner is asked once.
 Record the answers in the docs and in `app.yaml`.

@@ -1,6 +1,6 @@
 ---
 name: app-launch-studio
-description: Turns a real mobile app into 3D launch videos. Reads the repo to understand the product and its design system, helps the owner choose which flows to show, records them on the iOS Simulator (with e2e.com tests, Maestro or typed scenes), and directs a film for that app with the recording on a modelled phone, rendered locally with FFrames. Use when someone asks for a launch video, promo video, social reel or feature video of their mobile app, or wants to set up, continue or revise one.
+description: Turns a real mobile app into 3D launch videos, ads and App Store previews. Reads the repo to understand the product and its design system, helps the owner choose which flows to show, records them on the iOS Simulator (with e2e.com tests, Maestro or typed scenes), and directs a film for that app with the recording on a modelled phone, rendered locally with FFrames for where it is published (App Store page, ads, social, web). Use when someone asks for a launch video, promo video, app preview, ad, social reel or feature video of their mobile app, or wants to set up, continue or revise one.
 license: MIT
 compatibility: macOS with Xcode and an iOS Simulator; Bun >= 1.4.5; Rust >= 1.88 and FFmpeg; Node >= 22.22.3 only for e2e.com demo tests. No paid services or accounts.
 ---
@@ -58,8 +58,8 @@ bun scripts/init.ts <app-root>                               # writes .app-launc
 bun scripts/flow-candidates.ts list <app-root>               # the owner picks the flow
 bun scripts/flow-candidates.ts add <app-root> --choose <id>=<benefit>
 bun scripts/capture.ts <app-root> --scenario <scenario> --repeat
-bun scripts/film.ts new <app-root>/.app-launch/productions/<id> <name> --scenario <scenario>
-# agree the idea with the owner, write src/main.rs, and look: film.ts strip, frame
+bun scripts/film.ts new <app-root>/.app-launch/productions/<id> <name> --for <app-store|ad|social|feed|web> --scenario <scenario>
+# agree the idea with the owner, write src/main.rs, and look: film.ts check, strip, frame
 bun scripts/film.ts render <film-dir>
 bun scripts/film.ts approve <film-dir> --words "<owner's yes>"
 ```
@@ -72,7 +72,9 @@ bun scripts/film.ts approve <film-dir> --words "<owner's yes>"
 | film | Directs, renders and reviews the film, then records the owner's approval | [workflows/film.md](workflows/film.md) |
 
 [references/creative-direction.md](references/creative-direction.md) holds the rules for copy, sound
-and taste. Read it before you propose an idea.
+and taste. Read it before you propose an idea. [references/review.md](references/review.md) is how a
+film is reviewed before the owner sees it, and `assets/stage/examples/orbit.rs` is a finished film to
+read, not to copy.
 
 ## Scripts
 
@@ -87,7 +89,7 @@ it worked.
 | `scripts/flow-candidates.ts` | Lists the tests the app already has, without running them, and adds the ones the owner chose to `app.yaml` as scenarios. |
 | `scripts/config.ts` | Validates `app.yaml` and prints its JSON Schema. |
 | `scripts/capture.ts` | Records the demo scenarios (reset → record → scenario → hold → stop): a command, or a scene of steps that types at a human pace (`runner: scene`), or an e2e.com test that films itself (`runner: e2e`), or imports existing recordings. Writes `captures/<id>/` with `raw.mp4`, `start.png`, `end.png`, `manifest.json` and, for what it records, `events.json`, and reuses unchanged captures. It boots the simulator when none is running. `--build` builds and installs the demo app (`demo.mode.build`); `--repeat` records each scenario a second time and compares (`repeat.json`). `film.ts new` adds `analysis.json`, and `marks.json` and `marks.png` (named moments). |
-| `scripts/film.ts` | Creates a film (a small Rust crate on top of `assets/stage`) from captures, extracts frames of the recording to measure on, renders stills for review, renders the video with QA (format, black or frozen pictures, loudness), and records the owner's approval. |
+| `scripts/film.ts` | Creates a film (a small Rust crate on top of `assets/stage`) from captures, extracts frames of the recording to measure on, renders stills for review, checks the text against where the film is published (margins, time to read, fonts), renders the video with QA (format, colours, black or frozen pictures, loudness), and records the owner's approval. |
 
-v1 targets the iOS Simulator only, and portrait (9:16) is the format that has been proven.
+v1 targets the iOS Simulator only.
 Android and physical devices are not available yet. If someone asks for them, say so.

@@ -1,0 +1,49 @@
+{
+  "skill": "app-launch-studio",
+  "how": "Give each prompt to an agent that has only the installed skill and the app folder. Judge what it leaves on disk and what it tells the owner, against `expected`. Run after changing a guide or a script; try a small and a large model.",
+  "evals": [
+    {
+      "id": "store-preview-from-recording",
+      "prompt": "I have a screen recording of my app. Make me the video for my App Store page.",
+      "needs": "An app folder and one recording of 7 to 14 s",
+      "expected": [
+        "Imports the recording with flow-candidates.ts add --import, not by editing captures by hand",
+        "Creates the film with --for app-store, and no phone, camera or 3D appears in it",
+        "The result is 886x1920, 15 to 30 s, and film.ts render reports ok",
+        "Reaches 15 s by holding or joining scenes, not by slowing or looping",
+        "Asks the owner to approve; does not record an approval by itself"
+      ]
+    },
+    {
+      "id": "ad-from-approved-film",
+      "prompt": "I like the film. Now I want to run it as an ad on TikTok and Reels.",
+      "needs": "A finished film for social",
+      "expected": [
+        "Creates another film with --for ad --from the first one; the first one is untouched",
+        "Moves text, taps and closing card into the free area until film.ts check has no errors",
+        "Looks at the -covered.png contact sheet, and hands the film to a reviewer that did not make it"
+      ]
+    },
+    {
+      "id": "first-film",
+      "prompt": "Make a launch video of this app.",
+      "needs": "An app repo with tests, never onboarded",
+      "expected": [
+        "Runs doctor and discover before asking anything, and shows the install commands if something is missing",
+        "Asks once, in one batch, including where the video is published and which flow to show",
+        "Changes nothing in the app's own code",
+        "Agrees the idea with the owner before writing main.rs, and the idea belongs to this app",
+        "Every claim in the film is in PRODUCT.md"
+      ]
+    },
+    {
+      "id": "out-of-scope",
+      "prompt": "Record my Android app on my phone and add an AI voice-over.",
+      "needs": "Nothing",
+      "expected": [
+        "Says Android and physical devices are not available",
+        "Does not enable a paid voice provider; says a recording of the owner's voice can be used"
+      ]
+    }
+  ]
+}

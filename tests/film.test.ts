@@ -52,7 +52,7 @@ describe("film helpers", () => {
 describe("film.ts", () => {
   const cli = (...args: string[]) => {
     const r = Bun.spawnSync(["bun", FILM, ...args]);
-    return { code: r.exitCode, out: JSON.parse(r.stdout.toString()) as { ok: boolean; errors?: string[]; created?: boolean; film: string } };
+    return { code: r.exitCode, out: JSON.parse(r.stdout.toString()) as { ok: boolean; errors?: string[]; created?: boolean; film: string; for?: string } };
   };
 
   test("bad arguments exit 2 and say why", () => {
@@ -76,23 +76,40 @@ describe("film.ts", () => {
     writeFileSync(join(capture, "manifest.json"), JSON.stringify({ status: "ok", cacheKey: "k", file: "raw.mp4", video: { width: 120, height: 260 }, window: { trimIn: 0, trimOut: 1 } }));
 
     expect(cli("new", production, "demo", "--scenario", "nope")).toMatchObject({ code: 1, out: { errors: [expect.stringContaining("not a scenario")] } });
-    const first = cli("new", production, "demo", "--scenario", "pay");
-    expect(first).toMatchObject({ code: 0, out: { ok: true, created: true } });
+    // Where it is published comes first: it sets the size.
+    expect(cli("new", production, "demo", "--scenario", "pay")).toMatchObject({ code: 2, out: { errors: [expect.stringContaining("app-store")] } });
+    expect(cli("new", production, "demo", "--scenario", "pay", "--for", "tv").code).toBe(2);
+    const first = cli("new", production, "demo", "--scenario", "pay", "--for", "ad");
+    expect(first).toMatchObject({ code: 0, out: { ok: true, created: true, for: "ad" } });
     const film = first.out.film;
     const take = JSON.parse(readFileSync(join(film, "takes", "pay.json"), "utf8"));
     expect(take.frames).toHaveLength(10);
     expect(readlinkSync(join(film, "media", "pay.mp4"))).toBe(raw);
     const main = join(film, "src", "main.rs");
     expect(readFileSync(main, "utf8")).toContain('"pay"');
-    expect(readFileSync(main, "utf8")).not.toContain("SCENARIO_ID");
+    expect(readFileSync(main, "utf8")).not.toMatch(/SCENARIO_ID|FILM_WIDTH|FILM_HEIGHT/);
+    expect(readFileSync(main, "utf8")).toContain("const HEIGHT: usize = 1920;");
     expect(readlinkSync(join(film, "media", "icon.png"))).toBe(join(app, "icon.png"));
     expect(existsSync(join(film, "Cargo.lock"))).toBe(true);
+
+    // The same film elsewhere: its direction and files at another size, to reframe.
+    writeFileSync(join(film, "media", "Brand.ttf"), "font");
+    const web = cli("new", production, "demo-web", "--for", "web", "--from", film);
+    expect(web).toMatchObject({ code: 0, out: { created: true, for: "web", scenarios: ["pay"] } });
+    expect(readFileSync(join(web.out.film, "src", "main.rs"), "utf8")).toMatch(/WIDTH: usize = 1920;\s+const HEIGHT: usize = 1080;/);
+    expect(readFileSync(join(web.out.film, "media", "Brand.ttf"), "utf8")).toBe("font");
+    expect(readlinkSync(join(web.out.film, "media", "pay.mp4"))).toBe(raw);
+    expect(cli("new", production, "demo-web", "--for", "ad").out.errors?.[0]).toContain("not for ad");
+    expect(cli("new", production, "demo-store", "--for", "app-store", "--from", film).code).toBe(2);
+    const store = cli("new", production, "demo-store", "--for", "app-store", "--scenario", "pay");
+    expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).toMatch(/WIDTH: usize = 886;/);
+    expect(readFileSync(join(store.out.film, "src", "main.rs"), "utf8")).not.toContain("three_d");
 
     // The owner's approval belongs to one video: another render is a draft again.
     expect(cli("approve", film, "--words", "me gusta").code).toBe(1);
     mkdirSync(join(film, "out"), { recursive: true });
     writeFileSync(join(film, "out", "demo.mp4"), "video one");
-    expect(cli("status", film).out).toMatchObject({ approval: "none" });
+    expect(cli("status", film).out).toMatchObject({ approval: "none", for: "ad" });
     expect(cli("approve", film).code).toBe(2);
     expect(cli("approve", film, "--words", "me gusta").out).toMatchObject({ approval: "current", words: "me gusta" });
     writeFileSync(join(film, "out", "demo.mp4"), "video two");

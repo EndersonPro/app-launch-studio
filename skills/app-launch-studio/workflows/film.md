@@ -19,6 +19,27 @@ any**: no default colours, shots, copy or music to fall back on.
 
 If two apps' films could swap logos, the direction is not done.
 
+## Where it is published
+
+Settle it with the owner before the idea: it decides the size, the length and what the viewer can
+see. `film.ts new --for` takes one, and `check` and `render` hold the film to it
+(`scripts/lib/destinations.ts`).
+
+| `--for` | Size | What changes |
+|---|---|---|
+| `app-store` | 886x1920 (iPad 1200x1600) | The preview on the store page. A different film: only the recording ([below](#the-app-store-preview)) |
+| `ad` | 1080x1920 | TikTok, Reels and Shorts draw their buttons and text over it. What must be read, touched or recognised stays inside x 120-960, y 288-1248, and left of 780 from y 840 down |
+| `social` | 1080x1920 | An ordinary post. The same buttons, less text; no platform publishes margins, so these are estimates |
+| `feed` | 1080x1350 | A 4:5 post in a feed |
+| `web` | 1920x1080 | The app's page, YouTube, Product Hunt. Words beside the phone, not above it |
+
+One idea, several places: direct the most important one, get it approved, then
+`film.ts new <production-dir> <name>-web --for web --from <film-dir>` starts the next from it with the
+size changed. **Reframe it, do not crop it**: the camera path, every text position, `camera.project(..,
+WIDTH, HEIGHT)` and the closing card. In landscape, aim the camera to the left of the phone
+(`target.x` about -0.5) so that the phone stands on the right. In an ad, aim it at what is touched: the
+bottom third of the picture is covered. Then `check` until it has no errors.
+
 ## Steps
 
 1. **Read** `PRODUCT.md` and `DESIGN.md`, and look at the captures (`marks.png`, a few frames at
@@ -33,7 +54,7 @@ If two apps' films could swap logos, the direction is not done.
    before you build it. Then write it as the comment at the top of `main.rs`.
 3. **Create the film.** `<production-dir>` is `<app>/.app-launch/productions/<id>`; `new` makes it,
    and the scenarios must be in `app.yaml` and captured:
-   `bun scripts/film.ts new <production-dir> <name> --scenario <id> [--scenario <id>]`.
+   `bun scripts/film.ts new <production-dir> <name> --for <destination> --scenario <id> [--scenario <id>]`.
    The first build compiles the engine (one or two minutes); later ones take seconds.
 4. **Lay the timeline first.** With music, choose the tempo, then put the taps on beats:
    `take.play(&[(0.0, "send-3.6"), (3.6, "send"), (6.5, "confirm")])`. A moment is a mark, a tap
@@ -41,12 +62,18 @@ If two apps' films could swap logos, the direction is not done.
    `change1`, `change2`...: each time its screen starts to change (`marks.png` shows them). The recording waits before each cue by itself,
    so the next screen never shows before its tap. Drive sounds, lifts, light and camera from
    the same constants.
-5. **Write the direction** in `src/main.rs`. Replace all of the starter.
-6. **Look, fix, repeat:** `bun scripts/film.ts strip <film-dir> -n 24`, and
-   `frame <film-dir> 1.2s,9.4s` for full-size stills. Use the checklist below.
+5. **Write the direction** in `src/main.rs`. Replace all of the starter. `assets/stage/examples/orbit.rs`
+   is a finished film of a made-up app: read it for how the parts fit, and take none of its idea,
+   colours, camera or music.
+6. **Look, fix, repeat:** `bun scripts/film.ts check <film-dir>` lists what is wrong without rendering:
+   a missing font or picture, and text that is covered, too brief, too small or over other text.
+   `strip <film-dir> -n 24` and `frame <film-dir> 1.2s,9.4s` show the rest. Use the checklist below.
 7. **Render:** `bun scripts/film.ts render <film-dir>` writes the MP4 and a contact sheet and
-   runs QA. Give both to the owner. A film is a draft until they approve it.
-8. **Approve:** when the owner says yes, `bun scripts/film.ts approve <film-dir> --words "<what
+   runs QA and `check`. For an ad or a post, `out/<name>-covered.png` greys out what the platform
+   covers: the story must survive without it.
+8. **Review:** follow [references/review.md](../references/review.md) with a reviewer that did not make
+   the film, and fix what it finds. Then give the video to the owner. It is a draft until they approve it.
+9. **Approve:** when the owner says yes, `bun scripts/film.ts approve <film-dir> --words "<what
    they said>"`. It stands for that exact video: any other render is a draft again.
 
 After a recapture, the script refuses to render with the old moments. Run `film.ts new
@@ -55,7 +82,8 @@ alone.
 
 ## The API a film uses
 
-The starter that `new` writes has the media, the encoder and the `Video` trait. Add `use
+The starter that `new` writes has the `Video` trait and ends in `stage::run(&film, folder, sound)`,
+which loads `media/`, sets the encoder and its colours (BT.709) and runs the commands. Keep that ending. Add `use
 stage::{Area, Lift, arrive, ramp};` as you need them, and build on it with this; the comments in `assets/stage/src/` say more.
 
 ```rust
@@ -109,17 +137,37 @@ Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels 
   size (`Area::px` takes pixels); a layout that moves between two taps needs its own areas.
 - `card` needs the app's own paper colour for the place it leaves. `block` needs the side
   colour; give it the swatch's, and light the faces the camera sees.
-- Frame for the text: keep it off the phone, inside x 8-92 % and y 12-78 % in portrait. To make
-  room above, aim the camera higher on the phone.
+- Frame for the text: keep it off the phone and inside the margins of the destination (`new` prints
+  them, `check` measures them). To make room above, aim the camera higher on the phone.
 - Move the camera all the time, slowly; turn more than about 45° in a second only on purpose.
   Prefer one continuous path to cuts. Land big changes on a beat or a tap.
 - `ToneMapping::Linear` keeps the app's colours exact.
+
+## The App Store preview
+
+Apple accepts only "video screen captures of the app itself", with narration and text over them (App
+Review 2.3.4). The 3D film breaks that rule: never upload it as a preview. `--for app-store` starts from
+a starter of its own, with the recording whole (`play.flat`) and no phone.
+
+- **15 to 30 seconds**, up to three previews per language. It plays muted and by itself on the product
+  page and in search, so the first two seconds and the text carry it. The picture at second 5 is the
+  poster unless the owner picks another one.
+- A take shorter than 15 s: hold where the viewer reads (cues wait by themselves), or join two scenarios
+  that tell one story, with a dissolve. Never slow it down or loop it.
+- Text in short lines, on a solid strip in the app's colours, over a part of the screen where nothing is
+  happening, and gone before the next tap there. A soft circle where the finger lands is allowed.
+- No hands, devices, prices, other platforms, or footage from outside the app, and no transition that
+  the app does not have beyond a fade or a dissolve.
+- If what it shows needs an account, a subscription or a purchase, say so in the text. Check that the
+  live version has it. Names and data on screen are made up; the content is the owner's to show.
+- `render` fails on what App Store Connect rejects: length, size, frame rate, codec, no stereo sound.
 
 ## Checklist
 
 - [ ] No frame shows a screen before its tap, or anything `PRODUCT.md` keeps off camera.
 - [ ] Rising pieces line up with the picture when they leave and when they land.
-- [ ] Text never touches the phone; every line stays on long enough to read.
+- [ ] `check` has no errors, and each warning is a decision. Text never touches the phone.
+- [ ] Without sound, the film still says what the app does. The app is on screen within 3 seconds.
 - [ ] No side of a block is black, no shadow is cut by a straight edge.
 - [ ] Every claim and call to action is in `PRODUCT.md`. A store is named only if the app is in it.
 - [ ] The closing card shows the app's store icon (the file the app ships, rounded as the store
@@ -132,6 +180,7 @@ Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels 
 
 ## Limits
 
-Portrait is what has been proven. For another format, set the film's `WIDTH` and `HEIGHT` and
-reframe the camera path and text; they do not adapt alone. FFrames is MIT; the film links FFmpeg and x264 (GPL) on this machine, which matters only
+The margins of ads come from the platforms' templates of December 2026 and may change: preview the ad
+in the platform before paying for it. `check` reads the film's own text only: a button, an icon or a
+tap under the covered part is for the reviewer to see. FFrames is MIT; the film links FFmpeg and x264 (GPL) on this machine, which matters only
 if someone distributes the compiled program, not for the video.

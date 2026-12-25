@@ -7,14 +7,17 @@
 //! - [`Phone`] and [`Lift`]: the device with the recording on its glass, and pieces of that
 //!   same picture that rise off it. Nothing of the app is ever redrawn.
 //! - [`Path`]: a camera that passes through shots without stopping dead, whipping or overshooting.
+//! - [`run`]: the command line, the encoder and its colours, the same for every film.
 //! - [`Mix`]: taps, keys and simple instruments synthesised here, so a film needs no licensed audio.
 mod camera;
 mod phone;
+mod run;
 mod sound;
 mod take;
 
 pub use camera::{Path, Shot};
 pub use phone::{Area, Lift, Phone, PhoneLook, rounded};
+pub use run::run;
 pub use sound::{Mix, RATE, midi};
 pub use take::{Playback, Take};
 
