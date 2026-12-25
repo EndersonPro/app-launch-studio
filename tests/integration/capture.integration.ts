@@ -168,7 +168,7 @@ describe.skipIf(!hasFfmpeg)("capture with a fake simctl recorder", () => {
   });
 
   test("a recording inside the folder a capture rewrites is refused, not deleted", async () => {
-    const { configPath, captures } = project("    - { id: demo, description: d, benefit: b, runner: import, file: captures/demo/raw.mp4 }\n");
+    const { configPath, captures } = project("    - { id: demo, description: d, benefit: b, runner: import, file: Captures/demo/raw.mp4 }\n");
     mkdirSync(join(captures, "demo"), { recursive: true });
     writeFileSync(join(captures, "demo", "raw.mp4"), readFileSync(fixture));
     const summary = await capture({ configPath }, deps());
@@ -215,6 +215,19 @@ describe.skipIf(!hasFfmpeg)("capture with a fake simctl recorder", () => {
     expect(await proc.exited).toBe(130);
     expect(readFileSync(log, "utf8")).toContain("record stop");
     expect(existsSync(partial)).toBe(false);
+  });
+
+  test("interrupted during reset, nothing new starts", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "als-int2-"));
+    const lib = join(import.meta.dir, "../../skills/app-launch-studio/scripts");
+    const { configPath, root } = project(quick("touch ran.txt"), '  reset: { command: [sh, -c, "touch resetting.txt; sleep 1"] }\n');
+    writeFileSync(join(dir, "main.ts"), `import { capture } from "${lib}/capture.ts";\nimport { onInterrupt } from "${lib}/lib/run.ts";\nimport { writeFileSync } from "node:fs";\nonInterrupt(() => Bun.sleep(2500));\nawait capture({ configPath: ${JSON.stringify(configPath)} }, { listDevices: async () => [${JSON.stringify(device)}], recorder: () => ({ kind: "simctl", start: async () => writeFileSync(${JSON.stringify(join(root, "recording.txt"))}, ""), stop: async () => {} }), verifier: () => undefined });\n`);
+    const proc = Bun.spawn(["bun", join(dir, "main.ts")], { stdout: "ignore", stderr: "ignore" });
+    for (let i = 0; i < 100 && !existsSync(join(root, "resetting.txt")); i++) await Bun.sleep(50);
+    proc.kill("SIGINT");
+    expect(await proc.exited).toBe(130);
+    expect(existsSync(join(root, "recording.txt"))).toBe(false);
+    expect(existsSync(join(root, "ran.txt"))).toBe(false);
   });
 
   test("a recorder that never starts fails the scenario with its output", async () => {

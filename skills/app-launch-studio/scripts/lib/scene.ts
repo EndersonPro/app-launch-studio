@@ -29,7 +29,7 @@
  * by seconds (measured 2–3.7 s within one take), so zoom and sound cue times come from frames.
  */
 import { basename } from "node:path";
-import { meaningfulTail, redactValues, run } from "./run.ts";
+import { meaningfulTail, redactValues, run, stopIfInterrupted } from "./run.ts";
 
 export { redactValues };
 
@@ -178,6 +178,7 @@ export async function runScene(spec: SceneSpec, ctx: SceneContext, exec: typeof 
   const deadline = performance.now() + spec.timeoutSeconds * 1000;
   const log: string[] = [];
   for (const [i, step] of spec.steps.entries()) {
+    await stopIfInterrupted();
     const left = deadline - performance.now();
     if (left <= 0) return { code: null, timedOut: false, stdout: log.join("\n"), stderr: `scene ran out of its ${spec.timeoutSeconds}s before step ${i + 1} (${describeStep(step)}); raise timeoutSeconds` };
     ctx.mark("step.start", `${i + 1} ${describeStep(step)}`);

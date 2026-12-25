@@ -20,7 +20,7 @@
  * Prints one JSON summary. Exit 0 when every selected scenario is captured, 1 otherwise,
  * 2 on bad arguments or an unusable config.
  */
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { type AppConfig, type CommandSpec, configPathFor, expandEnv, loadConfig, type Scenario, SESSION } from "./lib/config.ts";
@@ -30,7 +30,7 @@ import { activeWindow, extractFrame, frameSimilarity, probe, sceneChanges, type 
 import { readRun, type E2eSpec, type E2eSteps } from "./lib/e2e.ts";
 import { finish } from "./lib/output.ts";
 import { compareTakes, type RepeatReport } from "./lib/repeat.ts";
-import { meaningfulTail, onInterrupt, redactValues, run } from "./lib/run.ts";
+import { meaningfulTail, onInterrupt, redactValues, run, stopIfInterrupted } from "./lib/run.ts";
 import { needsAgentDevice, runScene, type SceneSpec } from "./lib/scene.ts";
 
 /** Bump when the capture procedure changes in a way that should invalidate old captures. */
@@ -96,7 +96,7 @@ export async function hashFile(path: string): Promise<string> {
 export async function buildIdentity(appPath: string | undefined): Promise<string> {
   if (!appPath || !existsSync(appPath)) return "no-build";
   const hasher = new Bun.CryptoHasher("sha256");
-  const files = walk(appPath, appPath).filter((f) => !f.split("/").includes("_CodeSignature")).sort();
+  const files = walk(appPath, appPath, new Set()).filter((f) => !f.split("/").includes("_CodeSignature")).sort();
   for (const f of files) hasher.update(`${f}\0${await hashFile(join(appPath, f))}\n`);
   return hasher.digest("hex");
 }
@@ -267,7 +267,9 @@ async function runCommand(spec: CommandSpec, udid?: string) {
   if (refused.length > 0) throw new Error(`refused paid-provider keys: ${refused.join(", ")}`);
   if (missing.length > 0) throw new Error(`missing environment variables: ${missing.join(", ")} (set them before capturing)`);
   // Like scene steps, commands that drive the simulator learn which one it is.
-  return run(spec.command, { cwd: spec.cwd, timeoutMs: spec.timeoutSeconds * 1000, env: udid ? { ...env, SIMULATOR_UDID: udid } : env });
+  const r = await run(spec.command, { cwd: spec.cwd, timeoutMs: spec.timeoutSeconds * 1000, env: udid ? { ...env, SIMULATOR_UDID: udid } : env });
+  await stopIfInterrupted();
+  return r;
 }
 
 function describeFailure(label: string, r: Awaited<ReturnType<typeof run>>, env: Record<string, string> = {}): string {
@@ -467,6 +469,8 @@ async function captureCommand(
     const r = await run([tool, ...flags, "open", ctx.config.demo.ios.bundleId], { timeoutMs: 120_000 });
     if (r.code !== 0) return { manifest: { ...base, status: "failed", error: describeFailure("opening the app with agent-device", r) }, events };
   }
+
+  await stopIfInterrupted();
 
   // From here on, times are relative to the recording request; reset events become negative.
   const now = performance.now();
@@ -705,7 +709,8 @@ export async function capture(
         continue;
       }
       // Recording again clears this folder: a source in it would be deleted with the old take.
-      if (scenario.file && !relative(dir, scenario.file).startsWith("..")) {
+      // Real paths: on a Mac "Captures" and "captures" are the same folder.
+      if (scenario.file && existsSync(scenario.file) && !relative(realpathSync.native(dir), realpathSync.native(scenario.file)).startsWith("..")) {
         results.push({ id: scenario.id, status: "failed", dir, error: `${scenario.file} is inside the folder this capture rewrites: move the recording somewhere else and point "file" at it` });
         continue;
       }

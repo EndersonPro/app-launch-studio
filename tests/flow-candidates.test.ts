@@ -24,6 +24,10 @@ function app() {
   put("package.json", '{ "name": "tasks", "dependencies": { "expo": "1" } }');
   put("app.json", '{ "expo": { "name": "Orbit Tasks", "version": "2.1.0", "ios": { "bundleIdentifier": "org.example.tasks" } } }');
   put("ios/Tasks/Images.xcassets/AppIcon.appiconset/small.png", png(60));
+  put("ios/Tasks/Images.xcassets/AppIcon-Dev.appiconset/store.png", png(1024));
+  put("ios/Tasks Watch App/Assets.xcassets/AppIcon.appiconset/a.png", png(1024));
+  put("ios/build/Build/Products/Debug-iphonesimulator/TasksUITests-Runner.app/x", "");
+  put("ios/build/Build/Products/Debug-iphonesimulator/Tasks.app/x", "");
   put("ios/Tasks/Images.xcassets/AppIcon.appiconset/store.png", png(1024));
   put(".maestro/flows/add-task.yaml", "appId: org.example.tasks\nname: Add a task\n---\n- launchApp\n");
   put(".maestro/flows/android.yaml", "appId: org.example.android\n---\n- tapOn: x\n");
@@ -46,7 +50,7 @@ describe("from an app to its first scenarios", () => {
     const loaded = await loadConfig(config);
     expect(loaded.errors).toEqual([]);
     expect(loaded.warnings.map((w) => w.path)).toEqual(["$.demo.scenarios", "$.demo.mode"]);
-    expect(loaded.config).toMatchObject({ app: { name: "Orbit Tasks", root, framework: "expo", icon: join(root, "ios/Tasks/Images.xcassets/AppIcon.appiconset/store.png") }, demo: { ios: { bundleId: "org.example.tasks" }, scenarios: [] } });
+    expect(loaded.config).toMatchObject({ app: { name: "Orbit Tasks", root, framework: "expo", icon: join(root, "ios/Tasks/Images.xcassets/AppIcon.appiconset/store.png") }, demo: { ios: { bundleId: "org.example.tasks", appPath: join(root, "ios/build/Build/Products/Debug-iphonesimulator/Tasks.app") }, scenarios: [] } });
     expect(readFileSync(join(root, ".app-launch", ".gitignore"), "utf8")).toContain("captures/");
     writeFileSync(config, "mine");
     expect((await init(root)).ok).toBe(false);
@@ -84,7 +88,7 @@ describe("from an app to its first scenarios", () => {
     const id = Object.fromEntries((await list(root)).map((c) => [c.source.split("/").at(-1), c.id]));
     const choose = (name: string, benefit = "Faster: it's \"done\"") => ["--choose", `${id[name]}=${benefit}`];
     const r = await runFlowCandidates(["add", root, ...choose("add-task.yaml"), ...choose("share.e2e.ts"), ...choose("01_login.e2e.ts"), ...choose("android.yaml"), ...choose("task_test.dart")]);
-    expect(r).toMatchObject({ code: 1, output: { added: ["add-task", "share"] } });
+    expect(r).toMatchObject({ code: 0, output: { added: ["add-task", "share"] } });
     const why = Object.fromEntries((r.output.skipped as { id: string; why: string }[]).map((s) => [s.id, s.why]));
     expect(why[id["01_login.e2e.ts"] as string]).toContain("does not film itself");
     expect(why[id["android.yaml"] as string]).toContain("org.example.android");
@@ -92,6 +96,9 @@ describe("from an app to its first scenarios", () => {
     expect((r.output.notes as string[]).join()).toContain("on camera");
     const again = await runFlowCandidates(["add", root, ...choose("add-task.yaml"), ...choose("task_test.dart"), "--run", `${id["task_test.dart"]}=["flutter","test","integration_test/task_test.dart"]`]);
     expect(again).toMatchObject({ code: 0, output: { added: ["add-task-2", "task-test"] } });
+    put("my take.mov", "video");
+    expect(await runFlowCandidates(["add", root, "--import", `${join(root, "my take.mov")}=Seen`])).toMatchObject({ code: 0, output: { added: ["my-take"] } });
+    expect((await runFlowCandidates(["add", root, ...choose("01_login.e2e.ts")])).code).toBe(1);
     const { config: loaded, errors } = await loadConfig(config);
     expect(errors).toEqual([]);
     expect(loaded?.demo.scenarios).toMatchObject([
@@ -99,12 +106,13 @@ describe("from an app to its first scenarios", () => {
       { id: "share", e2e: { cwd: join(root, ".app-launch/e2e"), test: "tests/share.e2e.ts" } },
       { id: "add-task-2" },
       { id: "task-test", run: { command: ["flutter", "test", "integration_test/task_test.dart"], cwd: root } },
+      { id: "my-take", file: join(root, "my take.mov") },
     ]);
   });
 
   test("bad arguments exit 2, a missing app.yaml says to run init", async () => {
     const { root } = app();
-    for (const args of [[], ["list"], ["list", "/nope"], ["add", root], ["add", root, "--choose", "x"], ["add", root, "--choose", "a=b", "--run", "a=nope"], ["add", root, "--choose", "a=b", "--run", 'c=["x"]']]) {
+    for (const args of [[], ["list"], ["list", "/nope"], ["add", root], ["add", root, "--choose", "x"], ["add", root, "--import", "/nope.mp4=b"], ["add", root, "--choose", "a=b", "--run", "a=nope"], ["add", root, "--choose", "a=b", "--run", 'c=["x"]']]) {
       expect([args, (await runFlowCandidates(args)).code]).toEqual([args, 2]);
     }
     expect((await runFlowCandidates(["add", root, "--choose", "a=b"])).output.error).toContain("init.ts");

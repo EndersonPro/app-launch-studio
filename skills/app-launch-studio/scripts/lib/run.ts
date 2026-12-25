@@ -37,6 +37,11 @@ let interrupted = false;
 /** The most an interrupted run waits for its cleanups. */
 const CLEANUP_MS = 20_000;
 
+/** Once interrupted, nothing new may start: whoever asks waits here until the process exits. */
+export async function stopIfInterrupted(): Promise<void> {
+  if (interrupted) await new Promise(() => {});
+}
+
 /**
  * Something that must be undone if this process is interrupted (a recording running inside a
  * daemon, a session holding the simulator). Returns how to forget it once it is done.

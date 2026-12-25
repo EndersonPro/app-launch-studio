@@ -37,7 +37,8 @@ If two apps' films could swap logos, the direction is not done.
    The first build compiles the engine (one or two minutes); later ones take seconds.
 4. **Lay the timeline first.** With music, choose the tempo, then put the taps on beats:
    `take.play(&[(0.0, "send-3.6"), (3.6, "send"), (6.5, "confirm")])`. A moment is a mark, a tap
-   (`tap3`), either with an offset, or seconds. The recording waits before each cue by itself,
+   (`tap3`), either with an offset, or seconds of the raw recording. An imported recording has
+   `change1`, `change2`...: each time its screen starts to change (`marks.png` shows them). The recording waits before each cue by itself,
    so the next screen never shows before its tap. Drive sounds, lifts, light and camera from
    the same constants.
 5. **Write the direction** in `src/main.rs`. Replace all of the starter.
@@ -55,8 +56,7 @@ alone.
 ## The API a film uses
 
 The starter that `new` writes has the media, the encoder and the `Video` trait. Add `use
-stage::{Area, arrive, ramp};` when you need them, and build
-on it with this; the comments in `assets/stage/src/` say more.
+stage::{Area, Lift, arrive, ramp};` as you need them, and build on it with this; the comments in `assets/stage/src/` say more.
 
 ```rust
 // Setup, in Film::new. Scene units: the screen is 0.70 wide, centred on the origin, facing +Z.
@@ -64,7 +64,14 @@ let phone = Phone::new(&mut scene, take.height / take.width, PhoneLook { frame: 
 let row = take.area("row")?;                          // or Area::px(x0, y0, x1, y1, take.width, take.height)
 let card = phone.card(&mut scene, row, 0.02, 0xffffff); // corner radius in scene units, the paper colour
 let bar = phone.block(&mut scene, row.part(0.0, 0.0, 0.5, 1.0), 0x3355ff);  // side colour
+// The camera: seconds, scene units and degrees. Azimuth turns right, elevation up, roll tilts;
+// blur softens what is out of focus (0 none). 3.6 away at 30° of lens shows the whole phone.
 let path = Path::new(30.0, vec![Shot { at: 0.0, target: phone.point(0.5, 0.4, 0.0), distance: 3.6, azimuth: -20.0, elevation: 5.0, roll: 0.0, blur: 0.0 }]);
+
+// The ground is BACKGROUND_COLOR, or SVG drawn under the 3D image. The light: studio reflections
+// come with the starter (Environment::studio().intensity(0.75) dims them); add lamps to it.
+scene.add(Node::light(Light::ambient(Rgb::WHITE, 0.4)));
+scene.add(Node::light(Light::directional(Rgb::hex(0xfff6ea), 3.0, vec3(-1.6, 2.0, 3.0))));  // where it comes from
 
 // Every frame, at film second t. 0 on the glass; about 0.1 to 0.3 floats.
 let picture = Arc::new(picture);
@@ -76,6 +83,7 @@ card.raise(&mut scene, &picture, 0.18 * up, 1.0 + 0.06 * up);
 mix.tap(at, 0.6); mix.kick(at, 0.8); mix.clap(at, 0.4); mix.hat(at, 0.2, 0.3);
 mix.bass(at, 40.0, 0.5, 0.5); mix.pluck(at, 64.0, 0.3, 0.0); mix.pad(at, 52.0, 4.0, 0.2, 0.0);
 mix.add(at, length, volume, pan, |s| (s * 440.0 * std::f32::consts::TAU).sin());  // your own voice
+mix.finish(0.5)                                        // fades out over the last 0.5 s
 ```
 
 Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels of the film:
@@ -88,15 +96,17 @@ Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels 
 
 - Fonts: copy the app's `.ttf` or `.otf` files into the film's `media/`; `font-family` is the name
   inside the file. Fonts installed on the Mac are not used: text in one draws nothing, and
-  `frame` and `render` warn "No match for ... font-family".
+  `frame` and `render` warn "No match for ... font-family". The same warning about Arial from
+  `strip` is only its own time labels.
 - Pictures: files in `media/`, by name. `new` puts the store icon there as `icon.png` when
   `app.icon` is set. The store rounds it: clip it with a radius of about 22 % of its side.
 
 ## Camera and picture
 
 - Areas come by name from an e2e test (`take.area("row")`, see [e2e](e2e.md)). Without one, they are
-  fractions of the recording: measure them on a full-size frame of the moment they
-  rise (`Area::px` takes pixels); a layout that moves between two taps needs its own areas.
+  fractions of the recording: measure them on
+  `bun scripts/film.ts screen <film-dir> <scenario> <moment>`, the recording's own frame at full
+  size (`Area::px` takes pixels); a layout that moves between two taps needs its own areas.
 - `card` needs the app's own paper colour for the place it leaves. `block` needs the side
   colour; give it the swatch's, and light the faces the camera sees.
 - Frame for the text: keep it off the phone, inside x 8-92 % and y 12-78 % in portrait. To make
@@ -116,7 +126,8 @@ Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels 
       does) and its full store name, long enough to recognise it in a search.
 - [ ] Lines, waves and marks taken from the app's UI stay flat, in its own accent; only the phone,
       its pieces and the camera are 3D, unless the owner asks otherwise.
-- [ ] With music, loudness near -14 LUFS; with only effects there is no target (run the `program` that `render` reports with `audio analyze`, from the film's folder), true peak under -1 dBTP.
+- [ ] `loudness` in the render's report: near -14 LUFS when there is music; a film with only taps
+      and clicks is quieter and has no target. True peak under -1 dBFS either way.
 - [ ] The owner has watched it: stills do not show whether the motion feels right.
 
 ## Limits

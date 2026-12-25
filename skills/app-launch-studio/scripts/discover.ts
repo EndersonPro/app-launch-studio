@@ -78,7 +78,7 @@ export async function listFiles(root: string): Promise<string[]> {
 }
 
 /** Files under `dir`, relative to `root`, without dependency and build folders or symlinks. */
-export function walk(root: string, dir: string, out: string[] = []): string[] {
+export function walk(root: string, dir: string, skip: Set<string> = SKIP_DIRS, out: string[] = []): string[] {
   let entries: string[];
   try {
     entries = readdirSync(dir);
@@ -94,7 +94,7 @@ export function walk(root: string, dir: string, out: string[] = []): string[] {
       continue;
     }
     if (st.isDirectory()) {
-      if (!SKIP_DIRS.has(name)) walk(root, full, out);
+      if (!skip.has(name)) walk(root, full, skip, out);
     }
     else if (st.isFile()) out.push(relative(root, full));
     if (out.length > 50_000) break;
@@ -370,9 +370,11 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
   }
   // The largest picture of the iOS icon set is the one the store shows.
-  const icons = files.filter((p) => /\.appiconset\/[^/]+\.png$/i.test(p) && !/(^|\/)(macos|watch\w*|tvos)\//i.test(p));
+  const icons = files.filter((p) => /\.appiconset\/[^/]+\.png$/i.test(p) && !/(^|\/)(macos|tvos)\/|watch[^/]*\//i.test(p));
+  // AppIcon-Dev and the like are other builds of the app.
+  const isMain = (p: string) => p.includes("/AppIcon.appiconset/");
   const size = (p: string) => pngWidth(join(root, p));
-  const largest = icons.map((p) => ({ p, w: size(p) })).sort((a, b) => b.w - a.w)[0];
+  const largest = icons.map((p) => ({ p, w: size(p) })).sort((a, b) => b.w - a.w || Number(isMain(b.p)) - Number(isMain(a.p)))[0];
   if (!out.icon && largest && largest.w > 0) out.icon = { value: largest.p, source: largest.p };
   return out;
 }

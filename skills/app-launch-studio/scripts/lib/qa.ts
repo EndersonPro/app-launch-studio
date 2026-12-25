@@ -101,6 +101,15 @@ export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
 /** A soundtrack whose loudest moment is below this is effectively silent. Sparse clicks have a low mean, so the peak is what counts. */
 export const MIN_PEAK_DB = -30;
 
+/** Integrated loudness (LUFS) and true peak (dBFS) of a video's sound; null without one. */
+export async function loudnessOf(file: string): Promise<{ lufs: number; truePeak: number } | null> {
+  const r = await run(["ffmpeg", "-hide_banner", "-nostats", "-i", file, "-vn", "-af", "ebur128=peak=true", "-f", "null", "-"], { timeoutMs: 300_000 });
+  const summary = r.stderr.slice(r.stderr.lastIndexOf("Summary:"));
+  const lufs = /I:\s+(-?[\d.]+) LUFS/.exec(summary)?.[1];
+  const peak = /Peak:\s+(-?[\d.]+) dBFS/.exec(summary)?.[1];
+  return r.code === 0 && lufs && peak ? { lufs: Number(lufs), truePeak: Number(peak) } : null;
+}
+
 /** Mean and peak volume in dB of the audio, or null when there is no audio stream. */
 export async function audioLevel(file: string): Promise<{ mean: number; max: number } | null> {
   const streams = await run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file], { timeoutMs: 60_000 });

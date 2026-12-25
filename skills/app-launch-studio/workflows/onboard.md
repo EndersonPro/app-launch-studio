@@ -156,11 +156,12 @@ demo:
   - An e2e.com test checks the app; it rarely films well. Unless `films` is true, write a demo
     test from it ([e2e](e2e.md)), reusing its login and selectors, and add that one.
   - An integration test needs the exact command, from the owner:
-    `--run <id>='["flutter","test","integration_test/x_test.dart"]'`.
+    `--run <id>='["flutter","test","integration_test/x_test.dart"]'`, or for XCUITest
+    `'["xcodebuild","test-without-building","-scheme","MyApp","-only-testing:MyAppUITests/ShareTests/testShare"]'`.
   - A Maestro flow written for Android needs an iOS copy (below).
-- **An existing recording** is `runner: import` with `file: <path>`, kept outside `captures/`. It
-  has no marks, taps or repeat check: the film uses its seconds, and the owner confirms it shows
-  demo data.
+- **A recording that already exists:** `add <app-root> --import <video>=<benefit>`. Keep it outside
+  `captures/`. Its moments are named `change1`, `change2`... by when the screen changes; it has no
+  taps or repeat check, so the owner confirms it shows demo data.
 - Record with `bun scripts/capture.ts <app-root> --scenario <id> --repeat`, look at `start.png`
   and `end.png`, and go on to [film](film.md).
 - Prefer the app's existing automation. A Maestro flow written for Android usually carries the

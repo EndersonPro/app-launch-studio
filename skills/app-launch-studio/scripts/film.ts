@@ -4,6 +4,7 @@
  * for one app, on top of assets/stage.
  *
  *   bun scripts/film.ts new <production-dir> <name> [--scenario <id>]...
+ *   bun scripts/film.ts screen <film-dir> <scenario> <moment>
  *   bun scripts/film.ts strip <film-dir> [range] [-n <cells>]
  *   bun scripts/film.ts frame <film-dir> <times>
  *   bun scripts/film.ts render <film-dir>
@@ -12,7 +13,8 @@
  *
  * `new` writes films/<name>/ in the production (.app-launch/productions/<id>, made if missing): Cargo.toml, a bare src/main.rs, media/ (each
  * scenario's recording, and the store icon as icon.png) and takes/ (its moments). On a film that
- * exists it only refreshes those two (after a recapture); it never touches src/. `strip` and `frame` write stills to out/ for
+ * exists it only refreshes those two (after a recapture); it never touches src/. `screen` writes the
+ * recording's own frame at a moment, at full size, to measure areas on. `strip` and `frame` write stills to out/ for
  * review. `render` writes out/<name>.mp4 and out/<name>.png (contact sheet) and runs QA.
  *
  * A film is a draft until its owner approves it: `approve` writes their words and the video's
@@ -23,9 +25,10 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSy
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
-import { FILM_NAME, filmCargo, frameTimes, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
+import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
 import { finish } from "./lib/output.ts";
-import { qa } from "./lib/qa.ts";
+import { extractFrame } from "./lib/media.ts";
+import { loudnessOf, qa } from "./lib/qa.ts";
 import { contactSheet } from "./lib/stills.ts";
 import { run } from "./lib/run.ts";
 import { loadCaptures } from "./lib/captures.ts";
@@ -68,7 +71,7 @@ async function newFilm(productionDir: string, name: string, scenarios: string[])
     link(capture.file, join(media, take.file));
   }
   const icon = join(media, "icon.png");
-  if (loaded.config.app.icon && !existsSync(icon)) link(loaded.config.app.icon, icon);
+  if (loaded.config.app.icon && !lstatSync(icon, { throwIfNoEntry: false })?.isFile()) link(loaded.config.app.icon, icon);
   const main = join(dir, "src", "main.rs");
   const cargo = join(dir, "Cargo.toml");
   const created = !existsSync(main);
@@ -153,12 +156,26 @@ async function renderFilm(dir: string): Promise<{ ok: boolean }> {
   if (!rendered) return { ok: false, errors: ["FFrames did not say what it rendered", r.output.slice(-500)] } as { ok: boolean };
   const seconds = (Date.now() - started) / 1000;
   const sheet = join(dir, "out", `${name}.png`);
-  const [report, loose] = await Promise.all([
+  const [report, loose, loudness] = await Promise.all([
     qa(out, { width: rendered.width, height: rendered.height, duration: rendered.seconds, fps: Math.round(rendered.frames / rendered.seconds), audio: true }),
     run([r.binary, "inspect", "--every", "0.2s"], { cwd: dir, timeoutMs: 300_000 }),
+    loudnessOf(out),
     contactSheet(out, sheet, rendered.seconds, 12, 6, 320),
   ]);
-  return { ok: report.passed, file: out, contactSheet: sheet, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, inspect: `${loose.stdout}${loose.stderr}`.trim().split("\n").slice(-6), program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
+  return { ok: report.passed, file: out, contactSheet: sheet, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, loudness, inspect: `${loose.stdout}${loose.stderr}`.trim().split("\n").slice(-6), program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
+}
+
+/** The recording's frame at a moment, to measure areas on. */
+async function screen(dir: string, id: string, moment: string): Promise<{ ok: boolean }> {
+  const path = join(dir, "takes", `${id}.json`);
+  if (!existsSync(path)) return { ok: false, errors: [`this film has no recording "${id}" (it has: ${takeIds(dir).join(", ") || "none"})`] } as { ok: boolean };
+  const take = (await Bun.file(path).json()) as TakeFile;
+  const seconds = momentOf(take, moment);
+  if (seconds === null) return { ok: false, errors: [`no moment "${moment}" (marks: ${Object.keys(take.marks).join(", ") || "none"}; taps: ${take.taps.length}; or seconds)`] } as { ok: boolean };
+  const out = join(dir, "out", "frames", `${id}-${moment}.png`);
+  mkdirSync(join(dir, "out", "frames"), { recursive: true });
+  await extractFrame(join(dir, "media", take.file), seconds, out);
+  return { ok: true, screen: out, seconds, width: take.width, height: take.height } as { ok: boolean };
 }
 
 interface Approval {
@@ -224,6 +241,10 @@ async function main(argv: string[]): Promise<void> {
     const result = await renderFilm(resolve(need(0, "a film folder")));
     return finish(result, result.ok ? 0 : 1);
   }
+  if (command === "screen") {
+    const result = await screen(resolve(need(0, "a film folder")), need(1, "a scenario"), need(2, "a moment, such as send, tap2+0.5 or 4.2"));
+    return finish(result, result.ok ? 0 : 1);
+  }
   if (command === "status") return finish(await filmStatus(resolve(need(0, "a film folder"))), 0);
   if (command === "approve") {
     const result = await approve(resolve(need(0, "a film folder")), words);
@@ -237,7 +258,7 @@ async function main(argv: string[]): Promise<void> {
     const r = await film(dir, [command, when, ...extra, "-o", out]);
     return finish(r.ok ? { ok: true, stills: out, output: r.output.trim().split("\n").slice(-8) } : r, r.ok ? 0 : 1);
   }
-  throw new UsageError("use: new, strip, frame, render, approve or status");
+  throw new UsageError("use: new, screen, strip, frame, render, approve or status");
 }
 
 if (import.meta.main) {

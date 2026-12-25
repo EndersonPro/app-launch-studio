@@ -48,16 +48,19 @@ that holds `app.yaml`, and secrets are only ever `${NAME}` references.
 ## Workflows
 
 They run in this order; start at the first one that is not done. Load only the guide you need.
-A first video, end to end, from this folder:
+The commands of a first video, from this folder. Between them, the guides say what to read, write
+and ask; `init.ts` writes into the app's folder, so get the owner's OK first:
 
 ```sh
 bun scripts/doctor.ts --app <app-root>                       # `install` lists what is missing
+bun scripts/discover.ts <app-root>                           # what to read for PRODUCT.md and DESIGN.md
 bun scripts/init.ts <app-root>                               # writes .app-launch/app.yaml
 bun scripts/flow-candidates.ts list <app-root>               # the owner picks the flow
 bun scripts/flow-candidates.ts add <app-root> --choose <id>=<benefit>
 bun scripts/capture.ts <app-root> --scenario <scenario> --repeat
 bun scripts/film.ts new <app-root>/.app-launch/productions/<id> <name> --scenario <scenario>
-bun scripts/film.ts render <film-dir>                        # after writing its direction
+# agree the idea with the owner, write src/main.rs, and look: film.ts strip, frame
+bun scripts/film.ts render <film-dir>
 bun scripts/film.ts approve <film-dir> --words "<owner's yes>"
 ```
 
@@ -83,8 +86,8 @@ it worked.
 | `scripts/init.ts` | Writes the first `app.yaml` from what the repo says, and lists what the owner should confirm. |
 | `scripts/flow-candidates.ts` | Lists the tests the app already has, without running them, and adds the ones the owner chose to `app.yaml` as scenarios. |
 | `scripts/config.ts` | Validates `app.yaml` and prints its JSON Schema. |
-| `scripts/capture.ts` | Records the demo scenarios (reset → record → scenario → hold → stop): a command, or a scene of steps that types at a human pace (`runner: scene`), or an e2e.com test that films itself (`runner: e2e`), or imports existing recordings. Writes `captures/<id>/` with `raw.mp4`, `start.png`, `end.png`, `manifest.json` and `events.json`, and reuses unchanged captures. It boots the simulator when none is running. `--build` builds and installs the demo app (`demo.mode.build`); `--repeat` records each scenario a second time and compares (`repeat.json`). `film.ts new` adds `analysis.json`, and for scenes and e2e tests `marks.json` and `marks.png` (named moments). |
-| `scripts/film.ts` | Creates a film (a small Rust crate on top of `assets/stage`) from captures, renders stills for review, renders the video with QA (ffprobe, blackdetect, freezedetect), and records the owner's approval. |
+| `scripts/capture.ts` | Records the demo scenarios (reset → record → scenario → hold → stop): a command, or a scene of steps that types at a human pace (`runner: scene`), or an e2e.com test that films itself (`runner: e2e`), or imports existing recordings. Writes `captures/<id>/` with `raw.mp4`, `start.png`, `end.png`, `manifest.json` and, for what it records, `events.json`, and reuses unchanged captures. It boots the simulator when none is running. `--build` builds and installs the demo app (`demo.mode.build`); `--repeat` records each scenario a second time and compares (`repeat.json`). `film.ts new` adds `analysis.json`, and `marks.json` and `marks.png` (named moments). |
+| `scripts/film.ts` | Creates a film (a small Rust crate on top of `assets/stage`) from captures, extracts frames of the recording to measure on, renders stills for review, renders the video with QA (format, black or frozen pictures, loudness), and records the owner's approval. |
 
 v1 targets the iOS Simulator only, and portrait (9:16) is the format that has been proven.
 Android and physical devices are not available yet. If someone asks for them, say so.

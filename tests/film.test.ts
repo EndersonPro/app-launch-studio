@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { FILM_NAME, filmCargo, frameTimes, packageName, parseRendered, takeFile } from "../skills/app-launch-studio/scripts/lib/film.ts";
+import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, takeFile } from "../skills/app-launch-studio/scripts/lib/film.ts";
 import { VERSIONS } from "../skills/app-launch-studio/scripts/lib/versions.ts";
 
 const SKILL = join(import.meta.dir, "..", "skills", "app-launch-studio");
@@ -31,6 +31,11 @@ describe("film helpers", () => {
   test("films of the same name in different productions are different packages", () => {
     expect(packageName("/p/one/films/demo")).toMatch(/^demo-[0-9a-f]{8}$/);
     expect(packageName("/p/one/films/demo")).not.toBe(packageName("/p/two/films/demo"));
+  });
+
+  test("a moment is a mark, a tap or seconds, with an offset", () => {
+    const take = { marks: { "row-ana": 3 }, taps: [{ t: 1 }, { t: 5 }] };
+    expect(["4.2", "row-ana", "row-ana-0.5", "tap2+1", "tap1-9", "tap3", "row"].map((m) => momentOf(take, m))).toEqual([4.2, 3, 2.5, 6, 0, null, null]);
   });
 
   test("reads what FFrames rendered", () => {
@@ -66,7 +71,7 @@ describe("film.ts", () => {
     writeFileSync(join(app, "app.yaml"), "schemaVersion: 1\napp: { name: Demo, root: .., icon: icon.png, framework: flutter }\ndemo:\n  ios: { bundleId: dev.demo, device: iPhone 17 Pro }\n  scenarios:\n    - { id: pay, description: Pays, benefit: b, runner: import, file: captures/pay/raw.mp4 }\n");
     writeFileSync(join(app, "icon.png"), "png");
     const raw = join(capture, "raw.mp4");
-    const made = Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=120x260:rate=10:duration=1", raw]);
+    const made = Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=120x260:rate=10:duration=1", "-vf", "drawbox=color=black:t=fill:enable='lt(t,0.5)'", raw]);
     expect(made.exitCode).toBe(0);
     writeFileSync(join(capture, "manifest.json"), JSON.stringify({ status: "ok", cacheKey: "k", file: "raw.mp4", video: { width: 120, height: 260 }, window: { trimIn: 0, trimOut: 1 } }));
 
@@ -85,13 +90,19 @@ describe("film.ts", () => {
 
     // The owner's approval belongs to one video: another render is a draft again.
     expect(cli("approve", film, "--words", "me gusta").code).toBe(1);
-    mkdirSync(join(film, "out"));
+    mkdirSync(join(film, "out"), { recursive: true });
     writeFileSync(join(film, "out", "demo.mp4"), "video one");
     expect(cli("status", film).out).toMatchObject({ approval: "none" });
     expect(cli("approve", film).code).toBe(2);
     expect(cli("approve", film, "--words", "me gusta").out).toMatchObject({ approval: "current", words: "me gusta" });
     writeFileSync(join(film, "out", "demo.mp4"), "video two");
     expect(cli("status", film).out).toMatchObject({ approval: "outdated" });
+
+    // The recording's own frame, to measure on. An import's moments are when its screen changes.
+    expect(Object.keys(take.marks)).toEqual(["change1"]);
+    const shot = cli("screen", film, "pay", "change1+0.2");
+    expect(shot).toMatchObject({ code: 0, out: { ok: true, width: 120, height: 260 } });
+    expect(cli("screen", film, "pay", "nope").out.errors?.[0]).toContain("change1");
 
     // A recapture with the old moments does not render.
     utimesSync(raw, 1, 1);

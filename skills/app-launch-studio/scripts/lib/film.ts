@@ -29,6 +29,16 @@ export interface SourceStamp {
   mtimeMs: number;
 }
 
+/** Recording seconds of a moment, as assets/stage reads it: a mark or `tap2`, with an offset, or seconds. */
+export function momentOf(take: Pick<TakeFile, "marks" | "taps">, moment: string): number | null {
+  if (/^\d+(\.\d+)?$/.test(moment)) return Number(moment);
+  const m = /^(.+?)([+-]\d+(?:\.\d+)?)?$/.exec(moment);
+  const name = m?.[1] ?? "";
+  const tap = /^tap(\d+)$/.exec(name)?.[1];
+  const t = Object.hasOwn(take.marks, name) ? take.marks[name] : tap ? take.taps[Number(tap) - 1]?.t : undefined;
+  return t === undefined ? null : Math.max(0, t + Number(m?.[2] ?? 0));
+}
+
 /** Frame times from `ffprobe -show_entries frame=pts_time -of csv=p=0`, increasing and unique. */
 export function frameTimes(csv: string): number[] {
   const times = csv

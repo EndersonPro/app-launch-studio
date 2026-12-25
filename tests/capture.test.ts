@@ -49,7 +49,10 @@ describe("cacheKey", () => {
     put("_CodeSignature/CodeResources", "b");
     expect(await buildIdentity(app)).toBe(before);
     put("main.jsbundle", "two");
-    expect(await buildIdentity(app)).not.toBe(before);
+    const changed = await buildIdentity(app);
+    expect(changed).not.toBe(before);
+    put("assets/node_modules/lib/i.png", "x"); // where React Native puts a library's pictures
+    expect(await buildIdentity(app)).not.toBe(changed);
     expect(await buildIdentity(undefined)).toBe("no-build");
   });
 

@@ -15,6 +15,7 @@ import { discover, type Discovery } from "./discover.ts";
 import { findSimulatorApps } from "./doctor.ts";
 import { parseConfig } from "./lib/config.ts";
 import { finish } from "./lib/output.ts";
+import { run } from "./lib/run.ts";
 
 const GITIGNORE = `# Recordings, renders and installed packages: made again from the rest.
 captures/
@@ -63,7 +64,10 @@ export async function init(root: string, options: { dir?: string; bundleId?: str
   const config = join(dir, "app.yaml");
   if (existsSync(config)) return { ok: false, error: `${config} exists already; it was not touched` };
   const d = await discover(root);
-  const built = findSimulatorApps(d.root, d.framework)[0] ?? (d.framework === "flutter" ? join(d.root, "build", "ios", "iphonesimulator", "Runner.app") : undefined);
+  const id = async (app: string) => (await run(["plutil", "-extract", "CFBundleIdentifier", "raw", join(app, "Info.plist")], { timeoutMs: 5000 })).stdout.trim();
+  const apps = await Promise.all(findSimulatorApps(d.root, d.framework).map(async (path) => ({ path, id: await id(path) })));
+  const wanted = options.bundleId ? [options.bundleId] : d.facts.iosBundleIds.map((f) => f.value);
+  const built = (apps.find((a) => wanted.includes(a.id)) ?? apps[0])?.path ?? (d.framework === "flutter" ? join(d.root, "build", "ios", "iphonesimulator", "Runner.app") : undefined);
   let first: ReturnType<typeof firstConfig>;
   try {
     first = firstConfig(d, dir, built, options.bundleId);

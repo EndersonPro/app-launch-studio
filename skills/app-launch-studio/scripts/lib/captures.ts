@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { CaptureEvent } from "../capture.ts";
 import type { AppConfig, Scenario } from "./config.ts";
 import type { E2eSteps } from "./e2e.ts";
-import { alignSteps, captureMoments, type Mark, pointScale, stepTimings, type Tap } from "./marks.ts";
+import { alignSteps, captureMoments, type Mark, onsets, pointScale, stepTimings, type Tap } from "./marks.ts";
 import { CHANGE_DETECTION_ID, changeTimes } from "./media.ts";
 import { frameStrip } from "./stills.ts";
 
@@ -26,6 +26,10 @@ export interface LoadedCapture {
   taps: Tap[];
   areas: Record<string, ScreenArea>;
 }
+
+/** Stillness before a change that starts a new moment of an imported recording, and how many are named. */
+const IMPORT_QUIET = 0.4;
+const IMPORT_MARKS = 40;
 
 /** Bump when moment detection changes. */
 const MOMENT_DETECTION = 1;
@@ -56,6 +60,27 @@ export interface ScreenArea {
   y1: number;
 }
 
+/** marks.json, and marks.png with the frame at each mark, when they change. */
+async function writeMarks(dir: string, file: string, found: { marks: Record<string, Mark>; taps: Tap[]; areas?: Record<string, ScreenArea> }): Promise<void> {
+  const record = { v: MOMENT_DETECTION, ...found };
+  const path = join(dir, "marks.json");
+  let previous = "";
+  try {
+    previous = await Bun.file(path).text();
+  } catch {
+    // First time.
+  }
+  const text = `${JSON.stringify(record, null, 2)}\n`;
+  // Only when the marks change: a strip that fails to render is not retried on every load.
+  if (text !== previous) {
+    await Bun.write(path, text);
+    const strip = join(dir, "marks.png");
+    rmSync(strip, { force: true });
+    const times = Object.values(found.marks).map((m) => m.t);
+    if (times.length > 0) await frameStrip(file, times, strip).catch(() => rmSync(strip, { force: true }));
+  }
+}
+
 /**
  * Marks, taps and areas of a scene or e2e capture (lib/marks.ts), from its events.json (plus
  * e2e.json, what the test named) and the picture.
@@ -64,6 +89,12 @@ export interface ScreenArea {
  */
 export async function captureMarks(dir: string, file: string, scenario: Scenario | undefined, changes: number[], video: { width: number; height: number }): Promise<{ marks: Record<string, Mark>; taps: Tap[]; areas: Record<string, ScreenArea> }> {
   const none = { marks: {}, taps: [], areas: {} };
+  if (scenario?.runner === "import") {
+    // Nobody named its moments: each time the screen starts to change is change1, change2...
+    const marks = Object.fromEntries(onsets(changes, IMPORT_QUIET).slice(0, IMPORT_MARKS).map((t, i) => [`change${i + 1}`, { t, how: "matched" as const, step: i + 1 }]));
+    await writeMarks(dir, file, { marks, taps: [] });
+    return { ...none, marks };
+  }
   let filmed: E2eSteps | undefined;
   if (scenario?.runner === "e2e") {
     try {
@@ -100,23 +131,7 @@ export async function captureMarks(dir: string, file: string, scenario: Scenario
   );
   const moved = captureMoments(moments, steps.map((s) => s.mark), video);
   const found = { ...moved, areas };
-  const record = { v: MOMENT_DETECTION, ...moved, ...(Object.keys(areas).length > 0 ? { areas } : {}) };
-  const path = join(dir, "marks.json");
-  let previous = "";
-  try {
-    previous = await Bun.file(path).text();
-  } catch {
-    // First time.
-  }
-  const text = `${JSON.stringify(record, null, 2)}\n`;
-  // Only when the marks change: a strip that fails to render is not retried on every load.
-  if (text !== previous) {
-    await Bun.write(path, text);
-    const strip = join(dir, "marks.png");
-    rmSync(strip, { force: true });
-    const times = Object.values(found.marks).map((m) => m.t);
-    if (times.length > 0) await frameStrip(file, times, strip).catch(() => rmSync(strip, { force: true }));
-  }
+  await writeMarks(dir, file, { ...moved, ...(Object.keys(areas).length > 0 ? { areas } : {}) });
   return found;
 }
 

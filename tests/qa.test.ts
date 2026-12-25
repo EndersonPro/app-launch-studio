@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseIntervals, qa } from "../skills/app-launch-studio/scripts/lib/qa.ts";
+import { loudnessOf, parseIntervals, qa } from "../skills/app-launch-studio/scripts/lib/qa.ts";
 import { contactSheet } from "../skills/app-launch-studio/scripts/lib/stills.ts";
 import { run } from "../skills/app-launch-studio/scripts/lib/run.ts";
 
@@ -36,6 +36,8 @@ describe("qa on real files", () => {
   test("sound must be there; a dark ground is not a missing picture, true black is", async () => {
     expect(await make("tone.mp4", "color=c=0x15120F", "sine=frequency=440")).toMatchObject({ audio: true, black: true });
     expect(await make("mute.mp4", "color=c=black")).toMatchObject({ audio: false, black: false });
+    expect((await loudnessOf(join(work, "tone.mp4")))?.lufs).toBeLessThan(-5);
+    expect(await loudnessOf(join(work, "mute.mp4"))).toBeNull();
     await contactSheet(join(work, "tone.mp4"), join(work, "sheet.png"), 1, 4, 2, 64);
     expect(existsSync(join(work, "sheet.png"))).toBe(true);
   });

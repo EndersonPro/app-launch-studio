@@ -254,13 +254,22 @@ function paidKeysCheck(dirs: string[]): Check {
 
 // ---------------------------------------------------------------- app checks
 
+const XCODEBUILD = "xcodebuild -scheme <scheme> -sdk iphonesimulator -derivedDataPath build build";
+const BUILD_HINT: Record<Framework, string> = {
+  flutter: "flutter build ios --simulator",
+  expo: `npx expo prebuild -p ios, then in ios/: ${XCODEBUILD}`,
+  "react-native": `in ios/: ${XCODEBUILD}`,
+  "ios-native": XCODEBUILD,
+  unknown: XCODEBUILD,
+};
+
 export function findSimulatorApps(appRoot: string, framework: Framework): string[] {
   const products = [join(appRoot, "ios", "build", "Build", "Products"), join(appRoot, "build", "Build", "Products"), join(appRoot, "build")];
   const dirs =
     framework === "flutter"
       ? [join(appRoot, "build", "ios", "iphonesimulator")]
       : products.flatMap((p) => safeReaddir(p).filter((d) => d.endsWith("-iphonesimulator")).map((d) => join(p, d)));
-  return dirs.flatMap((dir) => safeReaddir(dir).filter((f) => f.endsWith(".app")).map((f) => join(dir, f)));
+  return dirs.flatMap((dir) => safeReaddir(dir).filter((f) => f.endsWith(".app") && !f.endsWith("-Runner.app")).map((f) => join(dir, f)));
 }
 
 function iosBundleIds(appRoot: string, framework: Framework): string[] {
@@ -302,7 +311,7 @@ async function appChecks(appRoot: string, runtimes: Promise<SimRuntime[]>): Prom
 
   const apps = findSimulatorApps(appRoot, framework);
   if (apps.length === 0) {
-    checks.push({ id: "app-simulator-build", status: "warn", required: false, detail: "no simulator build found; build one before capture" });
+    checks.push({ id: "app-simulator-build", status: "warn", required: false, detail: "no simulator build found; build one before capture", hint: BUILD_HINT[framework] });
   } else {
     const [rts, archsPerApp] = await Promise.all([runtimes, Promise.all(apps.map(executableArchs))]);
     apps.forEach((app, i) => {
@@ -318,6 +327,9 @@ async function appChecks(appRoot: string, runtimes: Promise<SimRuntime[]>): Prom
     });
   }
 
+  if (existsSync(join(appRoot, ".maestro"))) {
+    checks.push(await versionCheck("maestro", ["maestro", "--version"], { required: false, hint: "Only to film the app's Maestro flows: https://maestro.dev" }));
+  }
   checks.push(...(await configCheck(join(appRoot, ".app-launch", "app.yaml"))));
   return checks;
 }

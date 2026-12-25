@@ -4,23 +4,24 @@
  *
  *   bun scripts/flow-candidates.ts list <app-root | app.yaml>
  *   bun scripts/flow-candidates.ts add <app-root | app.yaml> --choose <id>=<benefit>... [--run <id>=<JSON argv>]...
+ *   bun scripts/flow-candidates.ts add <app-root | app.yaml> --import <recording>=<benefit>...
  *
  * `list` prints Maestro flows, e2e.com tests and integration tests. It runs none of them. `add`
- * writes the chosen ones at the end of demo.scenarios in app.yaml, and only if the result is
- * valid; `skipped` says what a choice still needs. Exit 0 when every choice was added, 1
+ * writes the chosen ones (and recordings that exist already) at the end of demo.scenarios in app.yaml, and only if the result is
+ * valid; `skipped` says what a choice still needs. Exit 0 when something was added, 1
  * otherwise, 2 on bad arguments.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { discover } from "./discover.ts";
 import { configPathFor, loadConfig, parseConfig } from "./lib/config.ts";
-import { candidatesFor, type FlowSelection, type ScenarioDraft, scenarioFor, withScenarios } from "./lib/flow-candidates.ts";
+import { candidatesFor, type FlowSelection, importScenario, type ScenarioDraft, scenarioFor, withScenarios } from "./lib/flow-candidates.ts";
 import { finish } from "./lib/output.ts";
 
 type Result = { code: number; output: Record<string, unknown> };
 class UsageError extends Error {}
 
-const USAGE = "usage: flow-candidates.ts list <app-root|app.yaml> | add <app-root|app.yaml> --choose <id>=<benefit>... [--run <id>=<JSON argv>]...";
+const USAGE = "usage: flow-candidates.ts list <app-root|app.yaml> | add <app-root|app.yaml> --choose <id>=<benefit>... [--run <id>=<JSON argv>]... [--import <recording>=<benefit>]...";
 
 function assignment(value: string | undefined, flag: string): [string, string] {
   const at = value?.indexOf("=") ?? -1;
@@ -28,13 +29,19 @@ function assignment(value: string | undefined, flag: string): [string, string] {
   return [value.slice(0, at), value.slice(at + 1)];
 }
 
-function parseSelections(args: string[]): FlowSelection[] {
+function parseSelections(args: string[]): { chosen: FlowSelection[]; imports: [string, string][] } {
+  const imports: [string, string][] = [];
   const chosen = new Map<string, FlowSelection>();
   const commands = new Map<string, string[]>();
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i] as string;
-    if (flag !== "--choose" && flag !== "--run") throw new UsageError(`unknown option ${flag}`);
+    if (flag !== "--choose" && flag !== "--run" && flag !== "--import") throw new UsageError(`unknown option ${flag}`);
     const [id, value] = assignment(args[i + 1], flag);
+    if (flag === "--import") {
+      if (!existsSync(id) || !/\.(mp4|mov)$/i.test(id)) throw new UsageError(`--import needs an .mp4 or .mov that exists: ${id}`);
+      imports.push([resolve(id), value]);
+      continue;
+    }
     if ((flag === "--choose" ? chosen : commands).has(id)) throw new UsageError(`${flag} names ${id} twice`);
     if (flag === "--choose") chosen.set(id, { id, benefit: value });
     else {
@@ -48,13 +55,13 @@ function parseSelections(args: string[]): FlowSelection[] {
       commands.set(id, argv as string[]);
     }
   }
-  if (chosen.size === 0) throw new UsageError("add needs at least one --choose <id>=<benefit>");
+  if (chosen.size + imports.length === 0) throw new UsageError("add needs at least one --choose <id>=<benefit> or --import <recording>=<benefit>");
   for (const [id, argv] of commands) {
     const selection = chosen.get(id);
     if (!selection) throw new UsageError(`--run needs a --choose for ${id}`);
     selection.argv = argv;
   }
-  return [...chosen.values()];
+  return { chosen: [...chosen.values()], imports };
 }
 
 /** The app a target names: its folder, or the app.yaml that points at it. */
@@ -68,7 +75,7 @@ async function locate(target: string): Promise<{ root: string; configPath: strin
 }
 
 async function add(target: string, args: string[]): Promise<Result> {
-  const selections = parseSelections(args);
+  const { chosen, imports } = parseSelections(args);
   const { root, configPath } = await locate(target);
   if (!existsSync(configPath)) throw new Error(`no app.yaml at ${configPath}: run init.ts first`);
   const { config, errors } = await loadConfig(configPath);
@@ -78,7 +85,8 @@ async function add(target: string, args: string[]): Promise<Result> {
   const added: ScenarioDraft[] = [];
   const skipped: { id: string; why: string }[] = [];
   const notes: string[] = [];
-  for (const selection of selections) {
+  for (const [file, benefit] of imports) added.push(importScenario(file, benefit, { configDir: dirname(configPath), taken: [...before, ...added.map((s) => s.id)] }));
+  for (const selection of chosen) {
     const candidate = candidates.get(selection.id);
     if (!candidate) {
       skipped.push({ id: selection.id, why: "no such candidate: see list" });
@@ -103,7 +111,7 @@ async function add(target: string, args: string[]): Promise<Result> {
     }
     await Bun.write(configPath, text);
   }
-  return { code: skipped.length === 0 ? 0 : 1, output: { ok: skipped.length === 0, config: configPath, added: added.map((s) => s.id), skipped, notes } };
+  return { code: added.length > 0 ? 0 : 1, output: { ok: added.length > 0, config: configPath, added: added.map((s) => s.id), skipped, notes } };
 }
 
 export async function runFlowCandidates(args: string[]): Promise<Result> {

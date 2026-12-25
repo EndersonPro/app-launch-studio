@@ -130,7 +130,10 @@ impl Phone {
     /// shown where the card was.
     pub fn card(&self, scene: &mut Scene, area: Area, radius: f32, paper: u32) -> Lift {
         let (x, y) = area.center();
-        let gap = scene.add_to(self.node, Node::mesh(self.piece(area, radius), Material::unlit(paper)).with_position(self.point(x, y, 0.0005)));
+        // A hair larger than the card, or the picture's own edge shows as a line around the gap.
+        let hair = 0.0015;
+        let hole = Area::new(area.x0 - hair, area.y0 - hair, area.x1 + hair, area.y1 + hair);
+        let gap = scene.add_to(self.node, Node::mesh(self.piece(hole, radius), Material::unlit(paper)).with_position(self.point(x, y, 0.0005)));
         self.lift(scene, area, radius, Some(gap), None)
     }
 

@@ -29,7 +29,9 @@ developer. Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `
 - **Required** checks are `bun`, `ffmpeg`, `ffprobe`, `rust`, `film-libraries`, `xcode`,
   `ios-simulator`, `disk`, and `app` when `--app` is given. Fix any that fail before
   you go on.
-- `agent-device` is required only for scenes that tap or type (`runner: scene`) and for the
+- `maestro` is checked when the app has Maestro flows, and needed only to film them.
+- `agent-device` is required only for scenes whose steps tap, type or wait (a scene that only runs a
+  Maestro flow does without) and for the
   agent-device recorder. The copy `app.yaml` names in `capture.agentDevice` must then run
   (`app-agent-device`).
 - `node` is only for e2e.com demo tests ([e2e](e2e.md)).

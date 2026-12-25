@@ -21,6 +21,7 @@ export type ScenarioDraft = { id: string; description: string; benefit: string }
   | { runner: "scene"; steps: { maestro: string }[] }
   | { runner: "command"; command: string[]; timeoutSeconds: number }
   | { runner: "e2e"; cwd: string; test: string }
+  | { runner: "import"; file: string }
 );
 
 function stem(path: string): string {
@@ -60,13 +61,23 @@ export function candidatesFor(files: Pick<Discovery["files"], "e2eFlows" | "e2eT
   return candidates.sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
 }
 
+/** A scenario id from a file name, numbered when it is taken. */
+function freeId(path: string, taken: string[]): string {
+  let id = slug(path);
+  for (let n = 2; taken.includes(id); n++) id = `${slug(path)}-${n}`;
+  return id;
+}
+
+/** A recording that exists already, as a scenario. */
+export function importScenario(file: string, benefit: string, options: { configDir: string; taken: string[] }): ScenarioDraft {
+  return { id: freeId(file, options.taken), description: stem(file).replace(/[-_]+/g, " "), benefit: benefit.trim(), runner: "import", file: relative(options.configDir, file) };
+}
+
 /** One choice as a scenario, or why it cannot be one yet. */
 export function scenarioFor(candidate: FlowCandidate, selection: FlowSelection, options: { appRoot: string; configDir: string; iosBundleId: string; taken: string[] }): { scenario: ScenarioDraft } | { skipped: string } {
   if (!selection.benefit.trim()) return { skipped: "it needs a benefit: what the user gets, in the owner's words" };
   if (selection.argv && candidate.kind !== "integration") return { skipped: "--run is only for integration tests" };
-  let id = slug(candidate.source);
-  for (let n = 2; options.taken.includes(id); n++) id = `${slug(candidate.source)}-${n}`;
-  const base = { id, description: candidate.name, benefit: selection.benefit.trim() };
+  const base = { id: freeId(candidate.source, options.taken), description: candidate.name, benefit: selection.benefit.trim() };
   const from = (path: string) => relative(options.configDir, join(options.appRoot, path)) || ".";
   if (candidate.kind === "e2e") {
     if (!candidate.films) return { skipped: "this test checks the app and does not film itself: write a demo test from it (workflows/e2e.md)" };
