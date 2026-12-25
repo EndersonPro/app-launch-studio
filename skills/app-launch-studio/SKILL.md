@@ -57,7 +57,7 @@ bun scripts/discover.ts <app-root>                           # what to read for 
 bun scripts/init.ts <app-root>                               # writes .app-launch/app.yaml
 bun scripts/flow-candidates.ts list <app-root>               # the owner picks the flow
 bun scripts/flow-candidates.ts add <app-root> --choose <id>=<benefit>
-bun scripts/capture.ts <app-root> --scenario <scenario> --repeat
+bun scripts/capture.ts <app-root> --scenario <scenario> --repeat   # without --repeat for an imported recording
 bun scripts/film.ts new <app-root>/.app-launch/productions/<id> <name> --for <app-store|ad|social|feed|web> --scenario <scenario>
 # agree the idea with the owner, write src/main.rs, and look: film.ts check, strip, frame
 bun scripts/film.ts render <film-dir>

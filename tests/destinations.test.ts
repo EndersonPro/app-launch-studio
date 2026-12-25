@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { type Delivered, DESTINATIONS, deliveryProblems, filmSize, isDestination, lengthProblems, parseDelivered, pictureProblems, sizeProblems, storeCues, storeSourceProblems } from "../skills/app-launch-studio/scripts/lib/destinations.ts";
+import { familyOf } from "../skills/app-launch-studio/scripts/lib/fonts.ts";
 import { type Box, contrastProblem, crossings, engineProblems, lines, type Rgb, seen, type Still, type Text, textProblems, type TextReport } from "../skills/app-launch-studio/scripts/lib/texts.ts";
 
 const good: Delivered = {
@@ -194,6 +195,13 @@ describe("the film's text", () => {
       expect(seen(text({ colors: [white, night()] }), still(night, white))!.contrast).toBeCloseTo(1, 1);
     });
 
+    test("the phone passing under part of a line is pointed out", () => {
+      const look = seen(text(), still((x) => (x > 250 ? [150, 90, 20] : night()), white))!;
+      expect(look.edge).toBeGreaterThan(0.5);
+      expect(contrastProblem({ text: "Hola", from: 1, to: 3, size: 28, box: [0, 0, 1, 1] }, look)).toMatchObject({ level: "warning", what: expect.stringContaining("phone") });
+      expect(seen(text(), still(night, white))!.edge).toBeUndefined();
+    });
+
     test("an outline is what the letters are read against", () => {
       const outline = { color: [0, 0, 0] as Rgb, width: 8 };
       expect(seen(text({ outline }), still(() => [230, 230, 230], white))!.contrast).toBeGreaterThan(20);
@@ -223,7 +231,7 @@ describe("the pace of a store preview", () => {
 
   test("a short recording waits on each change until it lasts 15 s", () => {
     const { cues, seconds, note } = storeCues(take(12, 0.03, 2.4, 4.8, 7.2, 9.6));
-    expect(note).toBeUndefined();
+    expect(note).toContain("wait on each picture");
     expect(seconds).toBeGreaterThanOrEqual(15);
     expect(cues.map((c) => c[1])).toEqual(["0", "change2", "change3", "change4", "change5"]);
     for (const [i, c] of cues.entries()) expect((cues[i + 1]?.[0] ?? 0) - c[0]).toBeLessThanOrEqual(3);
@@ -240,4 +248,20 @@ test("what the engine finds: a missing font is an error, because its text is not
   const found = engineProblems(JSON.stringify({ findings: [{ severity: "warning", message: "No match for '\"X\"' font-family.", first_seconds: 0.2 }, { severity: "warning", message: "cut off", first_seconds: 1 }] }));
   expect(found.map((p) => p.level)).toEqual(["error", "warning"]);
   expect(engineProblems("")).toMatchObject([{ level: "error" }]);
+});
+
+test("a font answers to the family inside it, not to its file's name", () => {
+  const name = (id: number, text: string, offset: number) => {
+    const r = Buffer.alloc(12);
+    [3, 1, 0x409, id, text.length * 2, offset].forEach((v, i) => r.writeUInt16BE(v, i * 2));
+    return r;
+  };
+  const strings = Buffer.from("Orbit SansOrbit", "utf16le").swap16();
+  const table = Buffer.concat([Buffer.from([0, 0, 0, 2, 0, 30]), name(1, "Orbit Sans", 0), name(16, "Orbit", 20), strings]);
+  const head = Buffer.alloc(28);
+  head.writeUInt16BE(1, 4);
+  head.write("name", 12, "latin1");
+  head.writeUInt32BE(28, 20);
+  expect(familyOf(Buffer.concat([head, table]))).toBe("Orbit");
+  expect(familyOf(Buffer.from("not a font"))).toBeNull();
 });

@@ -154,7 +154,7 @@ export function storeCues(take: { frames: number[]; marks: Record<string, number
   const seconds = Math.min(max, Math.max(min, Math.round(at * 10) / 10));
   if (missing > available + 0.5) return { cues, seconds, note: `the recording lasts ${round(end)} s and holds ${moments.length} changes: even waiting on each one it reaches ${round(end + available)} s, and Apple takes ${min} at least. Join another scenario, or ask for a longer recording before going on` };
   if (end > max) return { cues, seconds, note: `the recording lasts ${round(end)} s and Apple takes ${max} at most: choose the moments that tell the story and cue only those` };
-  return { cues, seconds };
+  return missing > 0 ? { cues, seconds, note: `the recording lasts ${round(end)} s and Apple takes ${min} at least: the cues in main.rs wait on each picture until it lasts ${seconds} s. A longer recording would move more` } : { cues, seconds };
 }
 
 /** Where a render falls short of what its destination asks for. */

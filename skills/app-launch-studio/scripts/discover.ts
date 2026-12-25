@@ -369,6 +369,15 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     const name = (await plistString(join(root, f), "CFBundleDisplayName")) ?? (await plistString(join(root, f), "CFBundleName"));
     if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
   }
+  // What only the README says. init.ts asks the owner to confirm it.
+  const readme = files.find((p) => /^readme(\.md)?$/i.test(p));
+  const about = readme ? readSmall(join(root, readme)) : undefined;
+  if (readme && about) {
+    const title = /^#\s+(.+)$/m.exec(about)?.[1]?.replace(/[*_`]|!?\[[^\]]*\]\([^)]*\)/g, "").trim();
+    if (title && !out.name) out.name = { value: title, source: `${readme} (its title)` };
+    const id = /bundle[ -]?id(?:entifier)?\W{1,6}([a-z][\w-]*(?:\.[A-Za-z][\w-]*){2,})/i.exec(about)?.[1];
+    if (id && out.iosBundleIds.length === 0) out.iosBundleIds.push({ value: id, source: readme });
+  }
   // The largest picture of the iOS icon set is the one the store shows.
   const icons = files.filter((p) => /\.appiconset\/[^/]+\.png$/i.test(p) && !/(^|\/)(macos|tvos)\/|watch[^/]*\//i.test(p));
   // AppIcon-Dev and the like are other builds of the app.

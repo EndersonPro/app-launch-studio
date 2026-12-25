@@ -36,6 +36,8 @@ export function firstConfig(d: Discovery, dir: string, appPath: string | undefin
   const ids = d.facts.iosBundleIds.map((f) => f.value).sort((a, b) => a.length - b.length);
   const id = bundleId ?? ids[0];
   if (!id) throw new Error("no iOS bundle id in the repo: pass --bundle-id <id>");
+  const source = d.facts.iosBundleIds.find((f) => f.value === id)?.source ?? "";
+  if (!bundleId && /^readme/i.test(source)) confirm.push(`demo.ios.bundleId: ${id}, which only ${source} says`);
   if (!bundleId && ids.length > 1) confirm.push(`demo.ios.bundleId: ${id}, out of ${ids.join(", ")}`);
   const languages = d.facts.languages.map((l) => l.value);
   const language = languages.length === 1 ? (languages[0] as string) : "en";

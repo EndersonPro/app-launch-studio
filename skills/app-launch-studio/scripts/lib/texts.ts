@@ -208,25 +208,25 @@ function cross(a: Text, b: Text): boolean {
   return share(1) > 0.15 && (share(0) > 0.25 || across > Math.min(p[3] - p[1], q[3] - q[1]) * 0.6);
 }
 
-/** Where to look at each line: the middle of its time, where it was then. */
+/** Where to look at each line: as it settles, in the middle, and before it leaves, where it was then. */
 export function looks(report: TextReport, all: Line[]): { line: Line; t: number; text: Text }[] {
   const { readable } = settled(report);
   return all.flatMap((line) => {
     if (line.to <= line.from) return [];
-    const middle = (line.from + line.to) / 2;
     const inside = (t: Text) => t.text === line.text && readable.has(t) && t.box[0] >= line.box[0] - 1 && t.box[1] >= line.box[1] - 1 && t.box[2] <= line.box[2] + 1 && t.box[3] <= line.box[3] + 1;
-    const near = report.frames.filter((f) => f.texts.some(inside)).sort((a, b) => Math.abs(a.t - middle) - Math.abs(b.t - middle))[0];
-    const text = near?.texts.find(inside);
-    return near && text ? [{ line, t: near.t, text }] : [];
+    const there = report.frames.filter((f) => f.t >= line.from - 0.01 && f.t < line.to && f.texts.some(inside));
+    const picked = new Set([there[0], there[Math.floor(there.length / 2)], there.at(-1)]);
+    return [...picked].flatMap((f) => (f ? [{ line, t: f.t, text: f.texts.find(inside)! }] : []));
   });
 }
 
 /**
  * A text on a still of the film. `hidden`: something drawn later covers it. `contrast`: the lowest of its
  * colours against what is behind it, or behind the worst piece of it. Null when it cannot be told.
+ * `edge`: where along it the ground changes for another one, such as the phone passing under it.
  * `over`: another text that crosses it, whose letters are not to be taken for its own.
  */
-export function seen(text: Text, still: Still, over?: Box): { hidden: boolean; contrast: number; part: number | null } | null {
+export function seen(text: Text, still: Still, over?: Box): { hidden: boolean; contrast: number; part: number | null; edge?: number } | null {
   if (text.colors.length === 0) return null;
   const clamp = (n: number, most: number) => Math.min(Math.max(Math.round(n), 0), most);
   const [x0, x1] = [clamp(text.box[0], still.width), clamp(text.box[2], still.width)];
@@ -261,19 +261,24 @@ export function seen(text: Text, still: Still, over?: Box): { hidden: boolean; c
   const letters: Rgb[] = [];
   for (let y = y0; y < y1; y += 2) for (let x = x0; x < x1; x += 2) if (!over || x < over[0] || x > over[2] || y < over[1] || y > over[3]) letters.push(pixel(x, y));
   if (letters.length < 20) return { hidden: false, contrast, part: null };
-  const own = letters.filter((p) => text.colors.some((c) => far(p, drawn(c, behind)) < 60)).length / letters.length;
+  // A letter is nearer its own colour than the ground's: white on cream is there, if badly.
+  const own = letters.filter((p) => text.colors.some((c) => far(p, drawn(c, behind)) < Math.min(60, far(drawn(c, behind), behind) / 2 + 0.1))).length / letters.length;
   if (own < 0.015) return { hidden: true, contrast, part: null };
   if (contrast < LOWEST_CONTRAST || outlined || tilted) return { hidden: false, contrast, part: null };
   // Piece by piece: a line may run onto something of its own colour.
   const piece = Math.max(8, y1 - y0);
+  let edge: number | undefined;
   for (let from = x0; from + piece <= x1; from += Math.max(4, Math.floor(piece / 2))) {
     const local = ground(from, from + piece);
     if (local && lowest(local) < 2) return { hidden: false, contrast: lowest(local), part: (from - x0) / (x1 - x0) };
+    if (local && edge === undefined && far(local, behind) > 90) edge = (from - x0) / (x1 - x0);
   }
+  if (edge !== undefined) return { hidden: false, contrast, part: null, edge };
   return { hidden: false, contrast, part: null };
 }
 
-export function contrastProblem(line: Line, look: { contrast: number; part: number | null }): Problem | null {
+export function contrastProblem(line: Line, look: { contrast: number; part: number | null; edge?: number }): Problem | null {
+  if (look.contrast >= LOWEST_CONTRAST && look.edge !== undefined) return { level: "warning", what: `"${line.text}" (${line.from} s) lies half on one thing and half on another (from ${Math.round(look.edge * 100)} % of its width): is the phone under it?` };
   if (look.contrast >= LOWEST_CONTRAST) return null;
   const where = look.part === null ? "it" : `part of it (from ${Math.round(look.part * 100)} % of its width)`;
   return { level: look.contrast < 2 ? "error" : "warning", what: `"${line.text}" (${line.from} s) is hard to tell from what is behind ${where}: contrast ${round(look.contrast)}, and it needs ${LOWEST_CONTRAST}` };
@@ -298,7 +303,7 @@ function distance(a: Box, b: Box): number {
 }
 
 /** What `inspect --json` of the engine found, as problems. A text without its font is not drawn at all. */
-export function engineProblems(json: string): Problem[] {
+export function engineProblems(json: string, fonts: string[] = []): Problem[] {
   type Finding = { severity: string; message: string; first_seconds: number };
   let findings: Finding[];
   try {
@@ -309,7 +314,7 @@ export function engineProblems(json: string): Problem[] {
   // Text at the edge is judged here, with how long it stays there.
   return findings.filter((f) => !/^text ".*" is (cut off by|outside) the canvas/s.test(f.message)).map(({ severity, message, first_seconds }) =>
     message.startsWith("No match for")
-      ? { level: "error", what: `${message} Its text is missing from the film (from ${round(first_seconds)} s): copy the font's .ttf or .otf into media/, and use the family name inside it` }
+      ? { level: "error", what: `${message} Its text is missing from the film (from ${round(first_seconds)} s): copy the font's .ttf or .otf into media/, and use the family name inside it. media/ has: ${fonts.join(", ") || "no fonts"}` }
       : { level: severity === "error" ? "error" : "warning", what: `${message} (${round(first_seconds)} s)` },
   );
 }

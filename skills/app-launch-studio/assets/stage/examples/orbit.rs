@@ -53,6 +53,7 @@ impl Film {
             shot(FRIENDS, phone.point(0.5, 0.42, 0.), 2.5, 14., -4.),
             shot(LAND, phone.point(0.5, 0.42, 0.), 2.7, 20., -6.),
             // The whole phone, low in the frame: the title goes above it.
+            shot(LAND + 1.1, vec3(0., 0.27, 0.), 4.2, 2., -1.),
             shot(CARD, vec3(0., 0.26, 0.), 4.1, -6., 0.),
         ]);
         Ok(Self {
@@ -99,7 +100,7 @@ impl Video for Film {
             }
         }
         // At the end the phone sinks and leaves the ground to the closing card.
-        scene[self.phone.node].position.y -= 2.8 * ramp(t, CARD - 0.1, CARD + 0.5);
+        scene[self.phone.node].position.y -= 2.8 * ramp(t, CARD, CARD + 0.6);
         let image = self.renderer.render(&scene, &camera);
         // Where the finger lands, as the camera sees it.
         let finger = self.play.take.touched(1)
@@ -113,7 +114,7 @@ impl Video for Film {
                 <circle cx={p.x} cy={p.y} r={30. + 60. * press} fill="none" stroke={NIGHT} stroke-width="6" opacity={1. - press} />
             )).unwrap_or_default()}
             {line(t, -0.4, 1.7, 330., 84., "Your list is lonely.")}
-            {line(t, LAND + 0.2, CARD - 0.25, 330., 84., "Now it has friends.")}
+            {line(t, LAND + 0.68, CARD - 0.05, 330., 84., "Now it has friends.")}
             // The store's icon and the full store name, long enough to find it in a search.
             <g opacity={closing}>
                 <defs><clipPath id="icon"><rect x="90" y="560" width="240" height="240" rx="53" /></clipPath></defs>

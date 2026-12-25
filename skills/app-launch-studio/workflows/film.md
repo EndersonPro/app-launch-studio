@@ -73,8 +73,8 @@ ending with the one of `assets/stage/starter.rs` (`stage::run(&film, folder, sou
    colours, camera or music.
 6. **Look, fix, repeat:** `bun scripts/film.ts check <film-dir>` lists what is wrong without rendering:
    a missing font or picture, the wrong size, and text that the platform covers, cut off, too brief, too small, over other text, or too close in colour to what is
-   behind it. It does not see the phone or drawings: text on top of the phone, or a line across a
-   button, is for your eyes.
+   behind it, or half over the phone. It does not see drawings: a line across a button, or a dot on the
+   screen, is for your eyes. The engine builds in `~/.cache/app-launch-studio`, shared by every film.
    `strip <film-dir> -n 24` and `frame <film-dir> 1.2s,9.4s` show the rest. Use the checklist below.
 7. **Render:** `bun scripts/film.ts render <film-dir>` writes the MP4 and a contact sheet and
    runs QA and `check`; `ok` is false when `problems` holds an error. For an ad or a post, `out/<name>-covered.png` greys out what the platform
@@ -134,6 +134,10 @@ Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels 
   inside the file. Fonts installed on the Mac are not used: text in one draws nothing, and
   `frame` and `render` warn "No match for ... font-family". The same warning about Arial from
   `strip` is only its own time labels.
+- `camera.project(point, WIDTH, HEIGHT)` says where a point of the scene lands on the film, to draw a
+  touch or a line there. It is an `Option`: behind the camera there is nothing to draw. An imported
+  recording has no taps: measure where the finger goes on `screen`.
+- `block` has square corners; for a pill or a rounded button, `card` takes a radius.
 - Pictures: files in `media/`, by name. `new` puts the store icon there as `icon.png` when
   `app.icon` is set. The store rounds it: clip it with a radius of about 22 % of its side.
 

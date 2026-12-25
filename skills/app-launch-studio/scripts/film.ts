@@ -34,6 +34,7 @@ import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
 import { FILM_NAME, filmCargo, frameTimes, momentOf, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
 import { DESTINATIONS, type DestinationName, type Safe, deliveryProblems, filmSize, isDestination, lengthProblems, storeCues, parseDelivered, pictureProblems, sizeProblems, storeSourceProblems } from "./lib/destinations.ts";
+import { fontFamilies } from "./lib/fonts.ts";
 import { finish } from "./lib/output.ts";
 import { extractFrame } from "./lib/media.ts";
 import { loudnessOf, MAX_CLOSING_FREEZE_SECONDS, MAX_FREEZE_SECONDS, qa } from "./lib/qa.ts";
@@ -160,7 +161,7 @@ async function checkText(dir: string, binary: string): Promise<{ texts: unknown[
     run([binary, "texts"], { cwd: dir, timeoutMs: 600_000 }),
     run([binary, "inspect", "--every", "0.2s", "--json"], { cwd: dir, timeoutMs: 600_000 }),
   ]);
-  const problems: Problem[] = [...(where === "app-store" ? storeSourceProblems(rust) : []), ...pictureProblems(rust, readdirSync(join(dir, "media"))), ...engineProblems(inspected.stdout)];
+  const problems: Problem[] = [...(where === "app-store" ? storeSourceProblems(rust) : []), ...pictureProblems(rust, readdirSync(join(dir, "media"))), ...engineProblems(inspected.stdout, fontFamilies(join(dir, "media")))];
   if (r.code !== 0) {
     // A film with its own main() has no `texts`; one that has it says what went wrong.
     if (!/unrecognized subcommand/.test(r.stderr)) throw new Error(`could not read the film's text: ${r.stderr.trim().slice(-600)}`);
@@ -181,6 +182,8 @@ async function checkText(dir: string, binary: string): Promise<{ texts: unknown[
 async function lookAtText(dir: string, binary: string, report: TextReport): Promise<{ hidden: Set<string>; problems: Problem[] }> {
   const [each, pairs] = [looks(report, lines(report)), crossings(report)];
   const hidden = new Set<string>();
+  const shown = new Set<string>();
+  const worst = new Map<string, Problem>();
   const problems: Problem[] = [];
   const times = [...new Set([...each, ...pairs].map((l) => `${l.t}s`))];
   if (times.length === 0) return { hidden, problems };
@@ -198,16 +201,25 @@ async function lookAtText(dir: string, binary: string, report: TextReport): Prom
       const still: Still = { width: report.width, height: report.height, data: new Uint8Array(await Bun.file(raw).arrayBuffer()) };
       for (const { line, text } of each.filter((l) => `${l.t}s` === time)) {
         const look = seen(text, still);
-        if (look?.hidden) hidden.add(`${line.from}|${line.text}`);
+        const key = `${line.from}|${line.text}`;
+        // Hidden only if it is so every time it is looked at. One problem for each line: the worst.
+        if (look && !look.hidden) shown.add(key);
+        if (look?.hidden) hidden.add(key);
         const problem = look && !look.hidden ? contrastProblem(line as Line, look) : null;
-        if (problem) problems.push(problem);
+        if (problem && worst.get(key)?.level !== "error") worst.set(key, problem);
       }
       for (const { a, b, t } of pairs.filter((p) => `${p.t}s` === time)) {
-        if (seen(a, still, b.box)?.hidden || seen(b, still, a.box)?.hidden) continue;
+        // Under a card drawn later, or by then of the colour of its ground: only one of them is seen.
+        const gone = (text: typeof a, other: typeof a) => {
+          const look = seen(text, still, other.box);
+          return look !== null && (look.hidden || look.contrast < 1.5);
+        };
+        if (gone(a, b) || gone(b, a)) continue;
         problems.push({ level: "error", what: `"${a.text}" and "${b.text}" overlap at ${Math.round(t * 10) / 10} s` });
       }
     }
-    return { hidden, problems };
+    for (const key of shown) hidden.delete(key);
+    return { hidden, problems: [...worst.values(), ...problems] };
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -311,7 +323,9 @@ async function renderFilm(dir: string): Promise<{ ok: boolean }> {
     ...(safe ? [contactSheet(out, covered, rendered.seconds, 12, 6, 320, shade(rendered, safe))] : []),
   ]);
   if (delivered.code !== 0) throw new Error(`ffprobe failed on ${out}: ${delivered.stderr.trim()}`);
-  const problems = [...text.problems, ...(where ? deliveryProblems(where, parseDelivered(delivered.stdout)) : []), ...report.checks.filter((c) => !c.passed).map((c): Problem => ({ level: "error", what: `${c.name}: ${c.detail}${c.name === "frozen" ? `. The picture may stand still ${MAX_FREEZE_SECONDS} s, and the closing ${MAX_CLOSING_FREEZE_SECONDS}` : ""}` }))];
+  // Music is mixed near -14; a film of taps alone is quieter, and only a person can tell which it is.
+  const quiet: Problem[] = where !== "app-store" && loudness && loudness.lufs < -16 && loudness.lufs > -24 ? [{ level: "warning", what: `the sound is at ${loudness.lufs} LUFS: with music, raise it to about -14` }] : [];
+  const problems = [...text.problems, ...quiet, ...(where ? deliveryProblems(where, parseDelivered(delivered.stdout)) : []), ...report.checks.filter((c) => !c.passed).map((c): Problem => ({ level: "error", what: `${c.name}: ${c.detail}${c.name === "frozen" ? `. The picture may stand still ${MAX_FREEZE_SECONDS} s, and the closing ${MAX_CLOSING_FREEZE_SECONDS}` : ""}` }))];
   return { ok: report.passed && !problems.some((p) => p.level === "error"), for: where, file: out, contactSheet: sheet, ...(safe ? { covered } : {}), problems, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, loudness, texts: text.texts, program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
 }
 
