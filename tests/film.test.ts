@@ -50,7 +50,7 @@ describe("film.ts", () => {
   };
 
   test("bad arguments exit 2 and say why", () => {
-    for (const args of [[], ["new"], ["new", "/nope", "Bad Name", "--scenario", "a"], ["new", tmpdir(), "a"], ["render", "/nope"], ["strip", "/nope", "--what"], ["new", tmpdir(), "a", "--scenario"]]) {
+    for (const args of [[], ["new"], ["new", "/nope", "Bad Name", "--scenario", "a"], ["new", tmpdir(), "a"], ["render", "/nope"], ["strip", "/nope", "--what"], ["new", tmpdir(), "a", "--scenario"], ["new", tmpdir(), "a", "--scenario", "x"]]) {
       const r = cli(...args);
       expect([args, r.code]).toEqual([args, 2]);
       expect(r.out.errors?.[0]?.length).toBeGreaterThan(5);
@@ -62,14 +62,13 @@ describe("film.ts", () => {
     const capture = join(app, "captures", "pay");
     const production = join(app, "productions", "v1");
     mkdirSync(capture, { recursive: true });
-    mkdirSync(production, { recursive: true });
     writeFileSync(join(app, "app.yaml"), "schemaVersion: 1\napp: { name: Demo, root: .., framework: flutter }\ndemo:\n  ios: { bundleId: dev.demo, device: iPhone 17 Pro }\n  scenarios:\n    - { id: pay, description: Pays, benefit: b, runner: import, file: captures/pay/raw.mp4 }\n");
     const raw = join(capture, "raw.mp4");
     const made = Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=120x260:rate=10:duration=1", raw]);
     expect(made.exitCode).toBe(0);
     writeFileSync(join(capture, "manifest.json"), JSON.stringify({ status: "ok", cacheKey: "k", file: "raw.mp4", video: { width: 120, height: 260 }, window: { trimIn: 0, trimOut: 1 } }));
 
-    expect(cli("new", production, "demo", "--scenario", "nope").code).toBe(1);
+    expect(cli("new", production, "demo", "--scenario", "nope")).toMatchObject({ code: 1, out: { errors: [expect.stringContaining("not a scenario")] } });
     const first = cli("new", production, "demo", "--scenario", "pay");
     expect(first).toMatchObject({ code: 0, out: { ok: true, created: true } });
     const film = first.out.film;
@@ -79,6 +78,16 @@ describe("film.ts", () => {
     const main = join(film, "src", "main.rs");
     expect(readFileSync(main, "utf8")).toContain('"pay"');
     expect(readFileSync(main, "utf8")).not.toContain("SCENARIO_ID");
+
+    // The owner's approval belongs to one video: another render is a draft again.
+    expect(cli("approve", film, "--words", "me gusta").code).toBe(1);
+    mkdirSync(join(film, "out"));
+    writeFileSync(join(film, "out", "demo.mp4"), "video one");
+    expect(cli("status", film).out).toMatchObject({ approval: "none" });
+    expect(cli("approve", film).code).toBe(2);
+    expect(cli("approve", film, "--words", "me gusta").out).toMatchObject({ approval: "current", words: "me gusta" });
+    writeFileSync(join(film, "out", "demo.mp4"), "video two");
+    expect(cli("status", film).out).toMatchObject({ approval: "outdated" });
 
     // A recapture with the old moments does not render.
     utimesSync(raw, 1, 1);

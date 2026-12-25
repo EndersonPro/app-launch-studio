@@ -12,7 +12,7 @@ describe("toolEnv", () => {
   });
 
   test("forces telemetry off even when the caller set it on", () => {
-    const env = toolEnv({ DO_NOT_TRACK: "0", HYPERFRAMES_NO_TELEMETRY: "0" });
+    const env = toolEnv({ DO_NOT_TRACK: "0", DISABLE_TELEMETRY: "0" });
     expect(env).toMatchObject(TELEMETRY_OFF);
   });
 

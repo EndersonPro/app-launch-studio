@@ -7,7 +7,7 @@ import { parseConfig } from "../skills/app-launch-studio/scripts/lib/config.ts";
 import { actionOf, readRun } from "../skills/app-launch-studio/scripts/lib/e2e.ts";
 import { redactConfig } from "../skills/app-launch-studio/scripts/config.ts";
 import { extractFrame } from "../skills/app-launch-studio/scripts/lib/media.ts";
-import { captureMarks } from "../skills/app-launch-studio/scripts/sample.ts";
+import { captureMarks } from "../skills/app-launch-studio/scripts/lib/captures.ts";
 
 /** A real run of e2e 0.26.1 on an iPhone 17 Pro simulator, cut down to a few steps. */
 const real = () => Bun.file(join(import.meta.dir, "fixtures", "e2e-report.json")).json();

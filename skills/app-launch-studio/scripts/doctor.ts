@@ -9,7 +9,6 @@
  * say what the developer can run.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { type AppConfig, loadConfig } from "./lib/config.ts";
 import { isPaidProviderKey } from "./lib/env.ts";
@@ -159,62 +158,17 @@ function bunCheck(): Check {
   };
 }
 
-function hyperframesCheck(): Check {
-  const npxRoot = join(homedir(), ".npm", "_npx");
-  for (const dir of safeReaddir(npxRoot)) {
-    const pkgPath = join(npxRoot, dir, "node_modules", "hyperframes", "package.json");
-    if (!existsSync(pkgPath)) continue;
-    try {
-      const { version } = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: string };
-      if (version === VERSIONS.hyperframes) {
-        return { id: "hyperframes", status: "ok", required: false, version, detail: `hyperframes@${version} is in the npx cache` };
-      }
-    } catch {
-      // Ignore broken cache entries.
-    }
-  }
-  return {
-    id: "hyperframes",
-    status: "warn",
-    required: false,
-    detail: `hyperframes@${VERSIONS.hyperframes} is not cached yet; npx downloads it on first use`,
-    hint: `npx -y hyperframes@${VERSIONS.hyperframes} --version`,
-  };
-}
-
-function chromeCheck(): Check {
-  const dir = join(homedir(), ".cache", "hyperframes", "chrome");
-  const ok = safeReaddir(dir).length > 0;
-  return ok
-    ? { id: "chrome", status: "ok", required: false, detail: `HyperFrames Chrome found in ${dir}` }
-    : { id: "chrome", status: "warn", required: false, detail: "HyperFrames downloads chrome-headless-shell on the first render", hint: `npx -y hyperframes@${VERSIONS.hyperframes} browser --help` };
-}
-
-function hyperframesSkillsCheck(): Check {
-  const places = [join(homedir(), ".agents", "skills", "hyperframes"), join(homedir(), ".claude", "skills", "hyperframes")];
-  const found = places.find((p) => existsSync(join(p, "SKILL.md")));
-  return found
-    ? { id: "hyperframes-skills", status: "ok", required: false, detail: `found in ${found}` }
-    : {
-        id: "hyperframes-skills",
-        status: "warn",
-        required: false,
-        detail: "HyperFrames authoring skills are not installed; compositions still render without them",
-        hint: `npx -y hyperframes@${VERSIONS.hyperframes} skills update (the developer runs it; it writes to their skills folders)`,
-      };
-}
-
-/** Rust and the libraries FFrames links, for 3D films only (workflows/film.md). */
+/** Rust and the libraries FFrames links: every film is built with them (workflows/film.md). */
 async function filmChecks(): Promise<Check[]> {
   const [rust, libs] = await Promise.all([
-    versionCheck("rust", ["cargo", "--version"], { required: false, min: VERSIONS.rustMin, hint: "Only for 3D films: https://rustup.rs (the developer installs it)" }),
+    versionCheck("rust", ["cargo", "--version"], { required: true, min: VERSIONS.rustMin, hint: "https://rustup.rs (the developer installs it)" }),
     run(["pkg-config", "--exists", "x264"], { timeoutMs: PROBE_TIMEOUT_MS }),
   ]);
   return [
     rust,
     libs.code === 0
-      ? { id: "film-libraries", status: "ok", required: false, detail: "pkg-config finds x264" }
-      : { id: "film-libraries", status: "warn", required: false, detail: "pkg-config or x264 is missing; only 3D films need them", hint: "brew install pkg-config x264 x265 opus nasm ninja" },
+      ? { id: "film-libraries", status: "ok", required: true, detail: "pkg-config finds x264" }
+      : { id: "film-libraries", status: "fail", required: true, detail: "pkg-config or x264 is missing", hint: "brew install pkg-config x264 x265 opus nasm ninja" },
   ];
 }
 
@@ -257,8 +211,8 @@ async function diskCheck(path: string): Promise<Check> {
   if (r.code !== 0 || !Number.isFinite(availKb)) return { id: "disk", status: "warn", required: false, detail: "could not read free disk space" };
   const bytes = availKb * 1024;
   const gb = (bytes / 1024 ** 3).toFixed(1);
-  if (bytes < DISK_FAIL_BYTES) return { id: "disk", status: "fail", required: true, detail: `${gb} GB free; renders need room for frame caches`, hint: "Free disk space" };
-  if (bytes < DISK_WARN_BYTES) return { id: "disk", status: "warn", required: true, detail: `${gb} GB free; HyperFrames' frame cache alone used ~230 MB for an 8 s clip` };
+  if (bytes < DISK_FAIL_BYTES) return { id: "disk", status: "fail", required: true, detail: `${gb} GB free; films need room to build and render`, hint: "Free disk space" };
+  if (bytes < DISK_WARN_BYTES) return { id: "disk", status: "warn", required: true, detail: `${gb} GB free; the film engine's build alone takes a few GB` };
   return { id: "disk", status: "ok", required: true, detail: `${gb} GB free` };
 }
 
@@ -442,13 +396,9 @@ export async function doctor(options: { appRoot?: string; cwd?: string } = {}): 
   const runtimes = simRuntimesCheck();
   const pending: Promise<Check | Check[]>[] = [
     Promise.resolve(bunCheck()),
-    versionCheck("node", ["node", "--version"], { required: true, min: VERSIONS.nodeMin, hint: `Install Node >= ${VERSIONS.nodeMin} (HyperFrames needs it)` }),
-    versionCheck("npx", ["npx", "--version"], { required: true, hint: "npx ships with Node; HyperFrames runs through it" }),
+    versionCheck("node", ["node", "--version"], { required: false, min: VERSIONS.nodeMin, hint: `Only for e2e.com demo tests (runner: e2e): install Node >= ${VERSIONS.nodeMin}` }),
     versionCheck("ffmpeg", ["ffmpeg", "-version"], { required: true, hint: "brew install ffmpeg" }),
     versionCheck("ffprobe", ["ffprobe", "-version"], { required: true, hint: "brew install ffmpeg" }),
-    Promise.resolve(hyperframesCheck()),
-    Promise.resolve(chromeCheck()),
-    Promise.resolve(hyperframesSkillsCheck()),
     xcodeCheck(),
     runtimes.then((r) => r.check),
     bootedCheck(),

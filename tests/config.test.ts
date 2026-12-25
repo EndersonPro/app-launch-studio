@@ -21,10 +21,10 @@ function fixture(files: Record<string, string> = {}) {
 const MINIMAL = `
 schemaVersion: 1
 app:
-  name: Clari
+  name: Orbit
 demo:
   ios:
-    bundleId: dev.example.clari
+    bundleId: dev.example.orbit
   scenarios:
     - id: home-ledger
       description: Home shows who owes what
@@ -41,10 +41,9 @@ describe("valid configs", () => {
     // Saying how the demo is made repeatable is asked for, never required.
     expect(warnings.map((w) => w.path)).toEqual(["$.demo.mode"]);
     expect(config?.demo.mode).toBeUndefined();
-    expect(config?.app).toEqual({ name: "Clari", root, framework: "unknown" });
+    expect(config?.app).toEqual({ name: "Orbit", root, framework: "unknown" });
     expect(config?.product).toEqual({ language: "en", productDoc: join(root, ".app-launch", "PRODUCT.md"), designDoc: join(root, ".app-launch", "DESIGN.md") });
     expect(config?.capture).toEqual({ codec: "hevc", recorder: "simctl", agentDevice: ["agent-device", "--platform", "ios", "--udid", "{udid}"] });
-    expect(config?.production).toEqual({ formats: ["landscape", "portrait", "social"], sampleSeconds: 8, socialSeconds: 15 });
     expect(config?.demo.scenarios[0]).toEqual({
       id: "home-ledger",
       description: "Home shows who owes what",
@@ -56,13 +55,20 @@ describe("valid configs", () => {
     });
   });
 
+  test("a file written for the old flat films still loads, and says what to remove", () => {
+    const { configPath } = fixture();
+    const r = parseConfig(`${MINIMAL}production:\n  formats: [landscape]\n  sampleSeconds: 8\n`, configPath);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.map((w) => w.path)).toEqual(["$.production", "$.demo.mode"]);
+  });
+
   test("relative paths resolve against app.yaml's folder, not the process cwd", () => {
     const { root, configPath } = fixture({ "tool/e2e/README.md": "", "captures/intro.mov": "" });
     const yaml = `
 schemaVersion: 1
-app: { name: Clari, root: .. }
+app: { name: Orbit, root: .. }
 demo:
-  ios: { bundleId: dev.example.clari, appPath: ../build/Runner.app }
+  ios: { bundleId: dev.example.orbit, appPath: ../build/Runner.app }
   mode: { kind: emulators }
   ready: { command: [curl, -sf, "http://127.0.0.1:4000"], cwd: ../tool/e2e, timeoutSeconds: 5 }
   scenarios:
@@ -81,9 +87,9 @@ demo:
     const { root, configPath } = fixture({ "build/Runner.app/Info.plist": "" });
     const yaml = (mode: string, extra = "") => `
 schemaVersion: 1
-app: { name: Clari, root: .. }
+app: { name: Orbit, root: .. }
 demo:
-  ios: { bundleId: dev.example.clari${extra} }
+  ios: { bundleId: dev.example.orbit${extra} }
   mode: ${mode}
   scenarios:
     - { id: intro, description: d, benefit: b, runner: command, command: ["true"] }
@@ -107,7 +113,7 @@ demo:
 
   test("absolute paths are kept", () => {
     const { root, configPath } = fixture();
-    const { config } = parseConfig(MINIMAL.replace("name: Clari", `name: Clari\n  root: ${root}`), configPath);
+    const { config } = parseConfig(MINIMAL.replace("name: Orbit", `name: Orbit\n  root: ${root}`), configPath);
     expect(config?.app.root).toBe(root);
   });
 
@@ -149,7 +155,7 @@ describe("invalid configs", () => {
     const errors = errorsFor(
       MINIMAL.replace("id: home-ledger", "id: Home Ledger")
         .replace("runner: command", "runner: maestro")
-        .replace("bundleId: dev.example.clari", "bundleId: clari"),
+        .replace("bundleId: dev.example.orbit", "bundleId: orbit"),
     );
     expect(errors.map((e) => e.path)).toEqual(["$.demo.ios.bundleId", "$.demo.scenarios[0].id", "$.demo.scenarios[0].runner"]);
   });
@@ -176,7 +182,7 @@ describe("invalid configs", () => {
   });
 
   test("rejects directories that do not exist", () => {
-    expect(errorsFor(MINIMAL.replace("name: Clari", "name: Clari\n  root: ../missing"))[0]?.path).toBe("$.app.root");
+    expect(errorsFor(MINIMAL.replace("name: Orbit", "name: Orbit\n  root: ../missing"))[0]?.path).toBe("$.app.root");
     expect(errorsFor(MINIMAL.replace("command: [maestro", "cwd: ../nope\n      command: [maestro"))[0]?.path).toBe("$.demo.scenarios[0].cwd");
   });
 
@@ -186,8 +192,8 @@ describe("invalid configs", () => {
   });
 
   test("rejects prototype keys, null values and import scenarios with command fields", () => {
-    expect(errorsFor(MINIMAL.replace("name: Clari", "name: Clari\n  constructor: 1"))).toContainEqual({ path: "$.app.constructor", message: "unknown key" });
-    expect(errorsFor(MINIMAL.replace("name: Clari", "name: Clari\n  root:"))).toContainEqual({ path: "$.app.root", message: "expected a string, got null" });
+    expect(errorsFor(MINIMAL.replace("name: Orbit", "name: Orbit\n  constructor: 1"))).toContainEqual({ path: "$.app.constructor", message: "unknown key" });
+    expect(errorsFor(MINIMAL.replace("name: Orbit", "name: Orbit\n  root:"))).toContainEqual({ path: "$.app.root", message: "expected a string, got null" });
     const importWithCwd = `${MINIMAL}    - { id: intro, description: d, benefit: b, runner: import, file: ../clip.mp4, cwd: /nope, env: { X_PASSWORD: lit } }\n`;
     const errors = errorsFor(importWithCwd, { "clip.mp4": "" });
     expect(errors).toContainEqual({ path: "$.demo.scenarios[1].cwd", message: "only applies to runner command" });
@@ -197,7 +203,7 @@ describe("invalid configs", () => {
   test("accepts product docs next to app.yaml when app.yaml lives outside the app", () => {
     const { root } = fixture();
     const elsewhere = mkdtempSync(join(tmpdir(), "als-cfg-elsewhere-"));
-    const yaml = MINIMAL.replace("name: Clari", `name: Clari\n  root: ${root}`);
+    const yaml = MINIMAL.replace("name: Orbit", `name: Orbit\n  root: ${root}`);
     const { config, errors } = parseConfig(yaml, join(elsewhere, "app.yaml"));
     expect(errors).toEqual([]);
     expect(config?.product.productDoc).toBe(join(elsewhere, "PRODUCT.md"));
@@ -261,7 +267,7 @@ describe("language", () => {
 describe("home paths", () => {
   test("~/ expands to the home directory", () => {
     const { configPath } = fixture();
-    const yaml = MINIMAL.replace("name: Clari", "name: Clari\n  root: ~/").replace("demo:", "product: { productDoc: ~/PRODUCT.md, designDoc: ~/DESIGN.md }\ndemo:");
+    const yaml = MINIMAL.replace("name: Orbit", "name: Orbit\n  root: ~/").replace("demo:", "product: { productDoc: ~/PRODUCT.md, designDoc: ~/DESIGN.md }\ndemo:");
     const { config, errors } = parseConfig(yaml, configPath);
     expect(errors).toEqual([]);
     expect(config?.app.root).toBe(homedir());
@@ -297,10 +303,10 @@ describe("scene scenarios", () => {
   const scene = (steps: string, extra = "") => `
 schemaVersion: 1
 app:
-  name: Clari
+  name: Orbit
 demo:
   ios:
-    bundleId: dev.example.clari
+    bundleId: dev.example.orbit
   scenarios:
     - id: capture
       description: d

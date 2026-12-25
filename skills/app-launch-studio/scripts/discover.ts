@@ -11,7 +11,7 @@
  * and never prints file contents beyond small identifiers. Exit 0, or 2 on bad arguments.
  */
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { bundleIdsFromPbxproj, detectFramework, type Framework } from "./doctor.ts";
 import { finish } from "./lib/output.ts";
 import { run } from "./lib/run.ts";
@@ -50,6 +50,8 @@ export interface Discovery {
     fonts: string[];
     brandAssets: string[];
     e2eFlows: { path: string; appId?: string; name?: string; tags?: string[] }[];
+    /** e2e.com tests: `project` holds their e2e.config; `films` says the test records itself. */
+    e2eTests: { path: string; project: string; name?: string; films?: boolean }[];
     integrationTests: string[];
     demoData: string[];
     marketing: string[];
@@ -117,6 +119,8 @@ export function classify(files: string[]): Discovery["files"] & { truncated: Rec
     landing: [],
   };
   const flows: string[] = [];
+  const e2eTests: { path: string; project: string }[] = [];
+  const e2eProjects = files.filter((f) => /^e2e\.config\.[cm]?[jt]s$/.test(basename(f))).map((f) => dirname(f)).sort((a, b) => b.length - a.length);
   const push = (key: string, f: string) => lists[key]?.push(f);
 
   for (const f of files) {
@@ -131,7 +135,11 @@ export function classify(files: string[]): Discovery["files"] & { truncated: Rec
     else if (!isHidden && TEXT_DOC.test(name) && /^(docs|doc)\//.test(lower)) push("docs", f);
 
     if (/^\.maestro\/.*\.ya?ml$/.test(lower) && !lower.includes("/subflows/") && !name.startsWith("config")) flows.push(f);
-    if (/^(integration_test|e2e|detox|uitests?)\//.test(lower) || /uitests?\//.test(lower)) push("integrationTests", f);
+    const project = /\.e2e\.[cm]?[jt]sx?$/.test(name) && (!isHidden || top === ".app-launch") ? e2eProjects.find((dir) => dir === "." || f.startsWith(`${dir}/`)) : undefined;
+    // The rest of an e2e.com project (config, helpers, packages) is not a test of its own.
+    const supports = e2eProjects.some((dir) => dir !== "." && f.startsWith(`${dir}/`));
+    if (project !== undefined) e2eTests.push({ path: f, project });
+    else if (!supports && (/^(integration_test|e2e|detox|uitests?)\//.test(lower) || /uitests?\//.test(lower))) push("integrationTests", f);
 
     if (/\.(ttf|otf|woff2?)$/.test(name) && !isHidden) push("fonts", f);
     if (!isHidden && SOURCE_EXT.test(name) && isThemeFile(name) && !lower.startsWith("test/")) push("theme", f);
@@ -149,6 +157,7 @@ export function classify(files: string[]): Discovery["files"] & { truncated: Rec
     return sorted.slice(0, LIST_CAP);
   };
   if (flows.length > FLOW_CAP) truncated.e2eFlows = flows.length;
+  if (e2eTests.length > FLOW_CAP) truncated.e2eTests = e2eTests.length;
   return {
     docs: cap("docs"),
     designDocs: cap("designDocs"),
@@ -157,6 +166,7 @@ export function classify(files: string[]): Discovery["files"] & { truncated: Rec
     fonts: cap("fonts"),
     brandAssets: cap("brandAssets"),
     e2eFlows: flows.sort().slice(0, FLOW_CAP).map((path) => ({ path })),
+    e2eTests: e2eTests.sort((a, b) => a.path.localeCompare(b.path)).slice(0, FLOW_CAP),
     integrationTests: cap("integrationTests"),
     demoData: cap("demoData"),
     marketing: cap("marketing"),
@@ -194,6 +204,12 @@ export function maestroHeader(text: string): { appId?: string; name?: string; ta
   } catch {
     return {};
   }
+}
+
+/** The first test's title, and whether it films itself (assets/e2e/film.ts), without running it. */
+export function e2eTestHeader(text: string): { name?: string; films: boolean } {
+  const name = /\btest\(\s*(['"`])(.+?)\1/.exec(text)?.[2];
+  return { ...(name ? { name } : {}), films: /\bfilming\(/.test(text) };
 }
 
 /** Known ad SDK package names, by ecosystem. Matching is on whole package names. */
@@ -350,6 +366,7 @@ export async function discover(rootArg: string): Promise<Discovery> {
     const text = readSmall(join(root, flow.path), 100_000);
     return { path: flow.path, ...(text ? maestroHeader(text) : {}) };
   });
+  lists.e2eTests = lists.e2eTests.map((test) => ({ ...test, ...e2eTestHeader(readSmall(join(root, test.path), 200_000) ?? "") }));
   return {
     schemaVersion: 1,
     root,

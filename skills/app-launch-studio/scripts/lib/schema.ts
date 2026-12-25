@@ -7,8 +7,6 @@ export type Spec =
   | { kind: "string"; description?: string; enum?: readonly string[]; pattern?: string; minLength?: number; default?: string }
   | { kind: "number"; description?: string; min?: number; max?: number; integer?: boolean; default?: number }
   | { kind: "boolean"; description?: string; const?: boolean; default?: boolean }
-  /** Seconds (a number in [min, max]) or a named moment (a string matching `pattern`). */
-  | { kind: "moment"; description?: string; min: number; max: number; pattern: string }
   | { kind: "array"; description?: string; items: Spec; minItems?: number; maxItems?: number; uniqueBy?: string; default?: readonly unknown[] }
   | { kind: "record"; description?: string; values: Spec; keyPattern?: string }
   | {
@@ -64,18 +62,6 @@ function walk(spec: Spec, value: unknown, path: string, issues: Issue[]): unknow
       if (spec.min !== undefined && value < spec.min) return fail(`must be >= ${spec.min}`);
       if (spec.max !== undefined && value > spec.max) return fail(`must be <= ${spec.max}`);
       return value;
-    }
-    case "moment": {
-      if (typeof value === "number" && Number.isFinite(value)) {
-        if (value < spec.min) return fail(`must be >= ${spec.min}`);
-        if (value > spec.max) return fail(`must be <= ${spec.max}`);
-        return value;
-      }
-      if (typeof value === "string") {
-        if (!new RegExp(spec.pattern).test(value)) return fail(`expected seconds or a mark (name, name+seconds, name-seconds), got "${value}"`);
-        return value;
-      }
-      return fail(`expected seconds or a mark name, got ${typeName(value)}`);
     }
     case "boolean": {
       if (typeof value !== "boolean") return fail(`expected true or false, got ${typeName(value)}`);
@@ -155,8 +141,6 @@ export function toJsonSchema(spec: Spec): Record<string, unknown> {
         ...(spec.max !== undefined ? { maximum: spec.max } : {}),
         ...(spec.default !== undefined ? { default: spec.default } : {}),
       };
-    case "moment":
-      return { ...base, oneOf: [{ type: "number", minimum: spec.min, maximum: spec.max }, { type: "string", pattern: spec.pattern }] };
     case "boolean":
       return {
         ...base,

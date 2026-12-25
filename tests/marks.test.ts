@@ -1,24 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sceneKey } from "../skills/app-launch-studio/scripts/capture.ts";
-import { parseConcepts } from "../skills/app-launch-studio/scripts/lib/concept.ts";
 import { parseConfig } from "../skills/app-launch-studio/scripts/lib/config.ts";
 import {
   alignSteps,
   captureMoments,
   globalOffset,
-  markName,
   onsets,
   pointScale,
-  resolveMoment,
-  resolveMoments,
-  seconds,
   type StepTiming,
   stepTimings,
 } from "../skills/app-launch-studio/scripts/lib/marks.ts";
-import { validate } from "../skills/app-launch-studio/scripts/lib/schema.ts";
 import { tapPoint } from "../skills/app-launch-studio/scripts/lib/scene.ts";
 
 /** A touch answered `lag` seconds later by a short burst of changes, in video time. */
@@ -139,57 +133,6 @@ describe("marks and taps", () => {
     expect(pointScale(1242, 2208)).toBe(3); // iPhone 8 Plus: 16:9 at 3x
   });
 
-  test("references resolve to seconds, with an offset; unknown names say which marks exist", () => {
-    const marks = { send: { t: 14.3, how: "matched" as const, step: 4 }, "draft-ready": { t: 16, how: "matched" as const, step: 5 } };
-    expect(resolveMoment(12, marks)).toBe(12);
-    expect(resolveMoment("send", marks)).toBe(14.3);
-    expect(resolveMoment("send+0.4", marks)).toBe(14.7);
-    expect(resolveMoment("send-0.25", marks)).toBe(14.05);
-    expect(resolveMoment("draft-ready-1", marks)).toBe(15);
-    expect(resolveMoment("seal", marks)).toContain("marks: send, draft-ready");
-    expect(resolveMoment("seal", {})).toContain("add mark: <name>");
-    expect(markName("draft-ready+2")).toBe("draft-ready");
-    expect(markName(3)).toBeNull();
-    expect(() => seconds("send")).toThrow("not resolved");
-  });
-
-  test("a concept's zooms and cues resolve; order is checked once resolved", () => {
-    type Ref = number | string;
-    const concept: { style: { beats: { id: string; scenario: string; zooms: { at: Ref; until: Ref }[] }[] }; audio: { sfx: { kind: string; scenario?: string; beat?: string; at?: Ref; until?: Ref }[] } } = {
-      style: { beats: [{ id: "demo", scenario: "cap", zooms: [{ at: "type-0.5", until: "send" }, { at: "send+0.5", until: 20 }] }] },
-      audio: { sfx: [{ kind: "typing", scenario: "cap", at: "type", until: "send" }, { kind: "whoosh", beat: "demo" }] },
-    };
-    const marks = { type: { t: 10, how: "estimated" as const, step: 2 }, send: { t: 14, how: "matched" as const, step: 3 } };
-    const r = resolveMoments(concept, () => marks);
-    expect(r.errors).toEqual([]);
-    expect(r.concept.style.beats[0]?.zooms).toEqual([{ at: 9.5, until: 14 }, { at: 14.5, until: 20 }]);
-    expect(r.concept.audio.sfx[0]).toEqual({ kind: "typing", scenario: "cap", at: 10, until: 14 });
-    expect(concept.style.beats[0]?.zooms[0]?.at).toBe("type-0.5"); // the authored concept is untouched
-    const late = resolveMoments({ style: { beats: [{ id: "demo", scenario: "cap", zooms: [{ at: "send", until: "type" }] }] } }, () => marks);
-    expect(late.errors.join()).toContain("is not after at");
-    const unknown = resolveMoments(concept, () => ({})).errors;
-    expect(unknown.join()).toContain('no mark "type"');
-    expect(resolveMoments(concept, () => undefined).errors.join()).toContain('no capture of "cap" to find mark "type"');
-    expect(unknown.join()).not.toContain("is not after"); // no noise next to an unknown mark
-    expect(resolveMoment("constructor", marks)).toContain('no mark "constructor"');
-  });
-
-  test("a faster take trims a mark-based zoom to the next one's start; written seconds still error", () => {
-    const marks = { seal: { t: 20, how: "matched" as const, step: 3 }, toast: { t: 20.5, how: "estimated" as const, step: 4 } };
-    type Zoom = { at: number | string; until: number | string };
-    const zooms = (...z: Zoom[]) => ({ style: { beats: [{ id: "demo", scenario: "cap", zooms: z }] } });
-    const r = resolveMoments(zooms({ at: 18, until: "seal+0.8" }, { at: "toast-0.1", until: "toast+2" }), () => marks);
-    expect(r.errors).toEqual([]);
-    expect(r.concept.style.beats[0]?.zooms).toEqual([{ at: 18, until: 20.4 }, { at: 20.4, until: 22.5 }]);
-    const fixed = resolveMoments(zooms({ at: 10, until: 15 }, { at: 14, until: 16 }), () => marks);
-    expect(fixed.errors.join()).toContain("before zoom 1 ends");
-    const swallowed = resolveMoments(zooms({ at: "toast", until: 25 }, { at: "seal", until: 22 }), () => marks);
-    expect(swallowed.errors.join()).toContain("before zoom 1 ends"); // the next zoom starts before this one does
-    const oneSided = resolveMoments(zooms({ at: 18, until: 21 }, { at: "toast", until: "toast+1" }, { at: 21.5, until: 23 }), () => marks);
-    expect(oneSided.errors).toEqual([]); // only the next zoom's start is a mark
-    expect(oneSided.concept.style.beats[0]?.zooms).toEqual([{ at: 18, until: 20.5 }, { at: 20.5, until: 21.5 }, { at: 21.5, until: 23 }]);
-  });
-
   test("agent-device's tap report gives the point", () => {
     expect(tapPoint('Tapped @e12 (201, 310)\n')).toEqual({ x: 201, y: 310 });
     expect(tapPoint('Tapped @e7 "Añadir (2, 3)" (40.5, 700)')).toEqual({ x: 40.5, y: 700 });
@@ -197,7 +140,7 @@ describe("marks and taps", () => {
   });
 });
 
-describe("marks in app.yaml and concepts", () => {
+describe("marks in app.yaml", () => {
   const app = (marks: string[]) => `schemaVersion: 1
 app: { name: T }
 demo:
@@ -232,57 +175,5 @@ demo:
     const b = parseConfig(app(["escribe", "envia"]), path).config?.demo.scenarios[0]?.scene;
     if (!a || !b) throw new Error("did not parse");
     expect(JSON.stringify(sceneKey(b, "/x"))).toBe(JSON.stringify(sceneKey(a, "/x")));
-  });
-
-  test("a concept may only name marks its scenario declares", () => {
-    const path = root();
-    const config = parseConfig(app(["escribe", "envia"]), path).config;
-    if (!config) throw new Error("no config");
-    const yaml = (at: string) => `schemaVersion: 1
-concepts:
-  - id: a
-    name: a
-    premise: p
-    argument: a
-    whyItFits: w
-    audience: u
-    risks: [r]
-    style:
-      structure: feature-first
-      palette: { ground: "#ECEEEA", ink: "#15181C", accent: "#CC3621" }
-      typography: { display: { family: S, file: /dev/null }, text: { family: S, file: /dev/null } }
-      rhythm: calm
-      composition: split
-      deviceTreatment: framed
-      motion: { device: none, camera: none, text: static }
-      beats:
-        - { id: demo, kind: demo, scenario: cap, seconds: 5, zooms: [{ at: ${at}, until: envia+1, scale: 2 }] }
-        - { id: cta, kind: cta, seconds: 2 }
-    copy: { headline: h, cta: c }
-    audio:
-      sfx:
-        - { kind: tap, scenario: cap, at: ${at} }
-`;
-    expect(parseConcepts(yaml("escribe-0.5"), join(path, "..", "c.yaml"), config).errors).toEqual([]);
-    const bad = parseConcepts(yaml("sella"), join(path, "..", "c.yaml"), config).errors.map((e) => `${e.path}: ${e.message}`).join("\n");
-    expect(bad).toContain('zooms[0].at: "sella" is not a mark of cap (marks: escribe, envia)');
-    expect(bad).toContain('sfx[0].at: "sella" is not a mark of cap');
-
-    // An e2e test names its marks itself: any name is fine until it films, then only those.
-    const e2e = { ...config, demo: { ...config.demo, scenarios: config.demo.scenarios.map((sc) => ({ ...sc, runner: "e2e" as const, scene: undefined as never })) } };
-    const messages = () => parseConcepts(yaml("sella"), join(path, "..", "c.yaml"), e2e).errors.map((e) => e.message).join("\n");
-    expect(messages()).toBe("");
-    mkdirSync(join(e2e.configDir, "captures", "cap"), { recursive: true });
-    writeFileSync(join(e2e.configDir, "captures", "cap", "e2e.json"), JSON.stringify({ v: 1, steps: [{ action: "tap", mark: "envia" }], areas: {} }));
-    expect(messages()).toContain('"sella" is not a mark of cap (marks: envia)');
-    expect(parseConcepts(yaml('"1,5"'), join(path, "..", "c.yaml"), config).errors.map((e) => e.message).join()).toContain("expected seconds or a mark");
-  });
-
-  test("the moment schema takes seconds or a mark", () => {
-    const spec = { kind: "moment", min: 0, max: 10, pattern: "^[a-z]+$" } as const;
-    expect(validate(spec, 3).issues).toEqual([]);
-    expect(validate(spec, "send").issues).toEqual([]);
-    expect(validate(spec, 11).issues[0]?.message).toContain("<= 10");
-    expect(validate(spec, true).issues[0]?.message).toContain("expected seconds or a mark");
   });
 });

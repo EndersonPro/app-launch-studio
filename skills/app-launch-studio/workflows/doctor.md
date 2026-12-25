@@ -25,18 +25,14 @@ Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and
 
 ## Reading the report
 
-- **Required** checks are `bun`, `node` (≥ 22.19 for HyperFrames), `npx`, `ffmpeg`, `ffprobe`,
-  `xcode`, `ios-simulator`, `disk`, and `app` when `--app` is given. Fix any that fail before
+- **Required** checks are `bun`, `ffmpeg`, `ffprobe`, `rust`, `film-libraries`, `xcode`,
+  `ios-simulator`, `disk`, and `app` when `--app` is given. Fix any that fail before
   you go on.
-- `hyperframes` and `chrome` warnings are normal on a fresh machine. npx and HyperFrames
-  download them on first use.
-- `hyperframes-skills`: installing them is the developer's step. Show them the hint and do
-  not run it yourself.
 - `agent-device` is optional unless the app uses scenes (`runner: scene`) or the agent-device
   recorder; then the copy app.yaml names in `capture.agentDevice` must run (`app-agent-device`).
   Otherwise it is optional. Without it, scenarios still run through their own
   commands, but you cannot explore the app or check scenario end states with it.
-- `rust` and `film-libraries`: only for 3D films ([film](film.md)). Everything else works without them.
+- `node` is only for e2e.com demo tests ([e2e](e2e.md)).
 - `paid-provider-keys`: a dotenv file with HeyGen or Gemini keys sits where tools may load
   it on their own. Tell the developer, and do not render from that directory.
 - `app-simulator-build` warning about a build **without an arm64 slice** (for example x86_64 only): the app runs only under Rosetta, and
@@ -50,5 +46,5 @@ Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and
 
 ## Asking for authorization
 
-Installing or upgrading a global tool (Bun, Node, FFmpeg, Xcode runtimes, agent-device)
+Installing or upgrading a global tool (Bun, Rust, Node, FFmpeg, Xcode runtimes, agent-device)
 needs the developer's explicit OK. Show the hint and wait for it.

@@ -7,13 +7,16 @@
  *   bun scripts/film.ts strip <film-dir> [range] [-n <cells>]
  *   bun scripts/film.ts frame <film-dir> <times>
  *   bun scripts/film.ts render <film-dir>
+ *   bun scripts/film.ts approve <film-dir> --words "<what the owner said>"
+ *   bun scripts/film.ts status <film-dir>
  *
- * `new` writes films/<name>/ in the production: Cargo.toml, a bare src/main.rs, media/ (each
+ * `new` writes films/<name>/ in the production (.app-launch/productions/<id>, made if missing): Cargo.toml, a bare src/main.rs, media/ (each
  * scenario's recording) and takes/ (its moments). On a film that exists it only refreshes those
  * two (after a recapture); it never touches src/. `strip` and `frame` write stills to out/ for
  * review. `render` writes out/<name>.mp4 and out/<name>.png (contact sheet) and runs QA.
  *
- * A film is a draft: this script never records an approval. Exit 0 when it worked and QA
+ * A film is a draft until its owner approves it: `approve` writes their words and the video's
+ * hash to approval.json, so a film rendered differently afterwards is a draft again. Exit 0 when it worked and QA
  * passed, 1 otherwise, 2 on bad arguments.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
@@ -23,9 +26,9 @@ import { loadConfig } from "./lib/config.ts";
 import { FILM_NAME, filmCargo, frameTimes, packageName, parseRendered, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
 import { finish } from "./lib/output.ts";
 import { qa } from "./lib/qa.ts";
-import { contactSheet } from "./lib/render.ts";
+import { contactSheet } from "./lib/stills.ts";
 import { run } from "./lib/run.ts";
-import { loadCaptures } from "./sample.ts";
+import { loadCaptures } from "./lib/captures.ts";
 
 const SKILL = resolve(import.meta.dir, "..");
 const STAGE = join(SKILL, "assets", "stage");
@@ -37,9 +40,14 @@ class UsageError extends Error {}
 async function newFilm(productionDir: string, name: string, scenarios: string[]): Promise<unknown> {
   if (!FILM_NAME.test(name)) throw new UsageError(`"${name}" is not a film name: use lowercase words joined by hyphens`);
   if (scenarios.length === 0) throw new UsageError("name at least one --scenario");
-  if (!existsSync(productionDir)) throw new UsageError(`no production at ${productionDir}`);
-  const loaded = await loadConfig(resolve(productionDir, "..", "..", "app.yaml"));
+  const appYaml = resolve(productionDir, "..", "..", "app.yaml");
+  if (!existsSync(appYaml)) throw new UsageError(`no app.yaml at ${appYaml}: a production folder is .app-launch/productions/<id>`);
+  const loaded = await loadConfig(appYaml);
   if (!loaded.config) return { ok: false, errors: loaded.errors };
+  const declared = new Set(loaded.config.demo.scenarios.map((s) => s.id));
+  const unknown = scenarios.filter((id) => !declared.has(id));
+  if (unknown.length > 0) return { ok: false, errors: [`not a scenario of ${appYaml}: ${unknown.join(", ")}`] };
+  mkdirSync(productionDir, { recursive: true });
   const dir = join(realpathSync(productionDir), "films", name);
   const media = join(dir, "media");
   // A film that exists refreshes every recording it uses, not only the ones named now.
@@ -54,7 +62,7 @@ async function newFilm(productionDir: string, name: string, scenarios: string[])
     if (!capture) continue;
     const probe = await run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0", capture.file], { timeoutMs: 120_000 });
     if (probe.code !== 0) return { ok: false, errors: [`ffprobe could not read ${capture.file}`] };
-    const take = takeFile(id, { width: capture.width, height: capture.height, marks: capture.marks ?? {}, taps: capture.taps ?? [], areas: capture.areas ?? {} }, frameTimes(probe.stdout), stamp(capture.file));
+    const take = takeFile(id, { width: capture.width, height: capture.height, marks: capture.marks, taps: capture.taps, areas: capture.areas }, frameTimes(probe.stdout), stamp(capture.file));
     await Bun.write(join(dir, "takes", `${id}.json`), `${JSON.stringify(take)}\n`);
     link(capture.file, join(media, take.file));
   }
@@ -138,11 +146,44 @@ async function renderFilm(dir: string): Promise<{ ok: boolean }> {
   const seconds = (Date.now() - started) / 1000;
   const sheet = join(dir, "out", `${name}.png`);
   const [report, loose] = await Promise.all([
-    qa(out, { width: rendered.width, height: rendered.height, duration: rendered.seconds, fps: Math.round(rendered.frames / rendered.seconds), audio: "effects" }),
+    qa(out, { width: rendered.width, height: rendered.height, duration: rendered.seconds, fps: Math.round(rendered.frames / rendered.seconds), audio: true }),
     run([r.binary, "inspect", "--every", "0.2s"], { cwd: dir, timeoutMs: 300_000 }),
     contactSheet(out, sheet, rendered.seconds, 12, 6, 320),
   ]);
-  return { ok: report.passed, file: out, contactSheet: sheet, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, inspect: `${loose.stdout}${loose.stderr}`.trim().split("\n").slice(-6), program: r.binary, approval: null } as { ok: boolean };
+  return { ok: report.passed, file: out, contactSheet: sheet, seconds: rendered.seconds, buildAndRenderSeconds: Math.round(seconds * 10) / 10, qa: report.checks, inspect: `${loose.stdout}${loose.stderr}`.trim().split("\n").slice(-6), program: r.binary, approval: (await filmStatus(dir)).approval } as { ok: boolean };
+}
+
+interface Approval {
+  file: string;
+  sha256: string;
+  words: string;
+  approvedAt: string;
+}
+
+async function sha256(file: string): Promise<string> {
+  const h = new Bun.CryptoHasher("sha256");
+  for await (const chunk of Bun.file(file).stream()) h.update(chunk);
+  return h.digest("hex");
+}
+
+/** Where a film stands: rendered or not, and whether the owner approved this very video. */
+async function filmStatus(dir: string): Promise<{ ok: true; file: string | null; approval: "none" | "current" | "outdated"; words?: string; approvedAt?: string }> {
+  if (!existsSync(join(dir, "Cargo.toml"))) throw new UsageError(`no film at ${dir}`);
+  const video = join(dir, "out", `${basename(dir)}.mp4`);
+  const file = existsSync(video) ? video : null;
+  const path = join(dir, "approval.json");
+  if (!existsSync(path)) return { ok: true, file, approval: "none" };
+  const given = (await Bun.file(path).json()) as Approval;
+  return { ok: true, file, approval: file && (await sha256(file)) === given.sha256 ? "current" : "outdated", words: given.words, approvedAt: given.approvedAt };
+}
+
+async function approve(dir: string, words: string): Promise<{ ok: boolean }> {
+  if (!words.trim()) throw new UsageError('approve needs --words "<what the owner said>"');
+  const { file } = await filmStatus(dir);
+  if (!file) return { ok: false, errors: ["nothing to approve: render the film first"] } as { ok: boolean };
+  const approval: Approval = { file: `out/${basename(file)}`, sha256: await sha256(file), words: words.trim(), approvedAt: new Date().toISOString() };
+  await Bun.write(join(dir, "approval.json"), `${JSON.stringify(approval, null, 2)}\n`);
+  return filmStatus(dir);
 }
 
 async function main(argv: string[]): Promise<void> {
@@ -150,12 +191,14 @@ async function main(argv: string[]): Promise<void> {
   const positional: string[] = [];
   const scenarios: string[] = [];
   let cells = "18";
+  let words = "";
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i] ?? "";
-    if (arg === "--scenario" || arg === "-n") {
+    if (arg === "--scenario" || arg === "-n" || arg === "--words") {
       const value = rest[++i];
       if (!value || value.startsWith("-")) throw new UsageError(`${arg} needs a value`);
       if (arg === "-n") cells = value;
+      else if (arg === "--words") words = value;
       else if (!scenarios.includes(value)) scenarios.push(value);
     } else if (arg.startsWith("-")) throw new UsageError(`unknown option ${arg}`);
     else positional.push(arg);
@@ -173,6 +216,11 @@ async function main(argv: string[]): Promise<void> {
     const result = await renderFilm(resolve(need(0, "a film folder")));
     return finish(result, result.ok ? 0 : 1);
   }
+  if (command === "status") return finish(await filmStatus(resolve(need(0, "a film folder"))), 0);
+  if (command === "approve") {
+    const result = await approve(resolve(need(0, "a film folder")), words);
+    return finish(result, result.ok ? 0 : 1);
+  }
   if (command === "strip" || command === "frame") {
     const dir = resolve(need(0, "a film folder"));
     const out = command === "strip" ? join(dir, "out", "strip.png") : join(dir, "out", "frames");
@@ -181,7 +229,7 @@ async function main(argv: string[]): Promise<void> {
     const r = await film(dir, [command, when, ...extra, "-o", out]);
     return finish(r.ok ? { ok: true, stills: out, output: r.output.trim().split("\n").slice(-8) } : r, r.ok ? 0 : 1);
   }
-  throw new UsageError("use: new, strip, frame or render");
+  throw new UsageError("use: new, strip, frame, render, approve or status");
 }
 
 if (import.meta.main) {

@@ -91,7 +91,7 @@ demo:
   `captures/<id>/repeat/` and compares the takes: each step's duration, how long the
   screen moves, and the first and last frames (status bar left out). `repeat.json` names
   every difference (`step 5 (wait id="draft") took 1.2s then 4.1s`). Fix what it names, or
-  tell the owner what will vary, before you write concepts. `doctor --app` shows the last
+  tell the owner what will vary, before you direct a film. `doctor --app` shows the last
   result.
 - **When there is no demo mode, propose one; do not build it.** Write `DEMO_MODE.md` next to
   app.yaml for the owner: what to replace and where (the repository, clock and AI
@@ -99,6 +99,10 @@ demo:
   build command. Reuse what the repo already has (test fakes, seed scripts, screenshot
   modes). The owner implements it or authorizes you to; until then capture on `emulators`
   or `seed` and say what may vary.
+- **The simulator has no camera, and its photo library can be broken** (on some iOS runtimes the
+  picker does not open and `simctl addmedia` fails). For a flow that starts with a photo, the demo
+  mode hands over a fixture picture where the camera would; what the app does with it stays real.
+  The picture is made up: no real shop, person or receipt.
 - **A demo mode fakes the edges, never the product.** The UI, navigation and feature logic
   are the app's own. A canned answer must be one the real feature can give: a demo mode that
   shows what the app cannot do makes the video false advertising. Note in PRODUCT.md what
@@ -106,6 +110,34 @@ demo:
 
 ## 5. Demo scenarios and app.yaml
 
+- **Let the owner choose the story.** Once the base `app.yaml` is confirmed, list the automation
+  the app already has. Nothing is run:
+
+  ```sh
+  bun scripts/flow-candidates.ts list <app-root>
+  ```
+
+  It finds Maestro flows, e2e.com tests (`*.e2e.ts` under an `e2e.config`) and integration
+  tests. Shortlist the few with the strongest visible result and ask the owner which to show and
+  what each one gives the user, in their words. A test name is not a benefit, and the footage
+  must be able to prove the claim.
+- **Turn the choice into a scenario.**
+  - An e2e.com test checks the app; it rarely films well. Unless `films` is true, write a demo
+    test from it ([e2e](e2e.md)), reusing its login and selectors, and add that to `app.yaml`.
+  - For the others, write the scenario by hand (below), or draft it:
+
+    ```sh
+    bun scripts/flow-candidates.ts draft <app-root> --choose <id>=<benefit>
+    ```
+
+    It writes a validated `flow-showcase.draft.yaml` next to `app.yaml`, which it leaves alone
+    (`--config <app.yaml>` when that lives outside the app). Review it and copy the chosen
+    scenarios into `app.yaml`: captures and films read only that file. An integration test also needs the exact command, from the
+    owner: `--run <id>='["bun","test","path"]'`.
+  - An existing recording is `runner: import` with `file: <path>`.
+- Record it with `bun scripts/capture.ts <app-root> --scenario <id>` (or the path of `app.yaml`),
+  prove it by adding `--repeat`, look at `marks.png` after `film.ts new`, and go on to
+  [film](film.md).
 - Prefer the app's existing automation. A Maestro flow written for Android usually carries the
   Android `appId`, so write iOS copies into `.app-launch/flows/` with the iOS bundle id. Do not
   edit the app's own flows.
@@ -143,7 +175,7 @@ demo:
       - type: "Taxi al aeropuerto 45 mil con Bruno y Mateo"
       - pause: 400                                # ms, for the viewer
       - tap: 'id="e2e_capture_send"'              # agent-device selectors
-        mark: envia                               # names this moment for concepts
+        mark: envia                               # names this moment for the film
       - wait: 'id="e2e_draft_amount"'
         timeoutMs: 20000
         mark: borrador
@@ -155,9 +187,9 @@ demo:
 
   Actions: `maestro`, `run`, `replay`, `tap`, `type` (+ `delayMs`), `wait` / `waitText`
   (+ `timeoutMs`, default 10000), `pause` (ms), `scroll: up|down` (+ `until`); any step
-  takes `optional` and `mark` (a name for its moment in the recording: concepts time zooms
-  and sounds on it, `at: envia+0.3`; renaming or adding one never recaptures). Mark the
-  moments a concept will want: the typing, the send, the result appearing. Reuse what the app already has for the off-camera part of a scene
+  takes `optional` and `mark` (a name for its moment in the recording: the film uses it,
+  `"envia+0.3"`; renaming or adding one never recaptures). Mark the
+  moments a film will want: the typing, the send, the result appearing. Reuse what the app already has for the off-camera part of a scene
   instead of rewriting it:
   - `maestro: flows/x.yaml`: a Maestro flow (copied for iOS into `.app-launch/flows/`).
   - `run: [npm, run, e2e:open-composer]`: any argv, in the scenario `cwd` (default: the
@@ -208,7 +240,7 @@ Check these during onboarding and plan around them before the first capture:
   owner's own or licensed demo content, or keep it out of frame and out of zooms. Note what
   is on screen in PRODUCT.md so the owner signs off.
 - **Sound the app makes.** Simulator recordings carry no audio. For an app whose product is
-  sound (music, podcasts, calls), the video only has the music or effects the concept adds;
+  sound (music, podcasts, calls), the video only has the music or effects the film adds;
   say so in the brief instead of implying the viewer hears the app.
 - **Real people's data, tokens, notifications.** Seed or synthetic data only (see the rules
   above).

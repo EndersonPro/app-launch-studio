@@ -11,15 +11,8 @@ export interface QaExpect {
   height: number;
   duration: number;
   fps: number;
-  /**
-   * A soundtrack was requested: the file must carry audible audio. Music must not be
-   * near-silent overall (mean); sparse sound effects only need to be heard (peak).
-   */
-  audio?: "music" | "effects";
-  /** Seconds of the closing card, which may hold still until the end. */
-  closingHold?: number;
-  /** The concept's ground colour: a near-black brand ground is not a black screen. */
-  ground?: string;
+  /** The file must carry audio that can be heard. */
+  audio?: boolean;
 }
 
 export interface Interval {
@@ -42,18 +35,10 @@ export const MAX_BLACK_SECONDS = 0.5;
 export const MAX_FREEZE_SECONDS = 3;
 
 /**
- * blackdetect's pixel threshold (fraction of the luma range). 0.10 by default; under a dark
- * brand ground it drops below the ground's own luma, so only true black (a missing frame,
- * an unloaded video) still counts.
+ * blackdetect's pixel threshold (fraction of the luma range): low, so a dark brand ground is
+ * not taken for a missing frame.
  */
-export function blackThreshold(ground?: string): number {
-  if (!ground || !/^#[0-9a-f]{6}$/i.test(ground)) return DEFAULT_BLACK_TH;
-  const n = Number.parseInt(ground.slice(1), 16);
-  const luma = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
-  return Math.round(Math.min(DEFAULT_BLACK_TH, Math.max(0.02, luma - 0.03)) * 1000) / 1000;
-}
-
-const DEFAULT_BLACK_TH = 0.1;
+const BLACK_PIXEL = 0.02;
 
 export function parseIntervals(stderr: string, prefix: "black" | "freeze"): Interval[] {
   const out: Interval[] = [];
@@ -77,7 +62,7 @@ export function parseIntervals(stderr: string, prefix: "black" | "freeze"): Inte
 export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
   const video = await probe(file);
   const det = await run(
-    ["ffmpeg", "-hide_banner", "-nostats", "-i", file, "-an", "-vf", `blackdetect=d=0.1:pix_th=${blackThreshold(expect.ground)},freezedetect=n=0.003:d=1`, "-f", "null", "-"],
+    ["ffmpeg", "-hide_banner", "-nostats", "-i", file, "-an", "-vf", `blackdetect=d=0.1:pix_th=${BLACK_PIXEL},freezedetect=n=0.003:d=1`, "-f", "null", "-"],
     { timeoutMs: 600_000 },
   );
   if (det.code !== 0) throw new Error(`ffmpeg detection failed: ${det.stderr.slice(-400)}`);
@@ -91,9 +76,7 @@ export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
     }
   }
   const longBlack = black.filter((b) => b.duration > MAX_BLACK_SECONDS);
-  // A still closing card is intended: a freeze that runs to the end may last as long as it.
-  const allowedAtEnd = Math.max(MAX_FREEZE_SECONDS, (expect.closingHold ?? 0) + 0.5);
-  const longFreeze = frozen.filter((f) => f.duration > (Math.abs(f.end - video.duration) < 0.1 ? allowedAtEnd : MAX_FREEZE_SECONDS));
+  const longFreeze = frozen.filter((f) => f.duration > MAX_FREEZE_SECONDS);
   const audio = expect.audio ? await audioLevel(file) : undefined;
   const checks = [
     { name: "resolution", passed: video.width === expect.width && video.height === expect.height, detail: `${video.width}x${video.height} (expected ${expect.width}x${expect.height})` },
@@ -105,8 +88,8 @@ export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
       ? [
           {
             name: "audio",
-            passed: audio !== null && audio.max > MIN_PEAK_DB && (expect.audio !== "music" || audio.mean > MIN_MUSIC_MEAN_DB),
-            detail: audio === null ? `no audio stream, but ${expect.audio === "music" ? "music" : "sound effects"} were requested` : `peak ${audio.max} dB, mean ${audio.mean} dB${expect.audio === "music" ? ` (music: mean must be over ${MIN_MUSIC_MEAN_DB} dB)` : ""}`,
+            passed: audio !== null && audio.max > MIN_PEAK_DB,
+            detail: audio === null ? "no audio stream" : `peak ${audio.max} dB, mean ${audio.mean} dB`,
           },
         ]
       : []),
@@ -117,8 +100,6 @@ export async function qa(file: string, expect: QaExpect): Promise<QaReport> {
 
 /** A soundtrack whose loudest moment is below this is effectively silent. Sparse clicks have a low mean, so the peak is what counts. */
 export const MIN_PEAK_DB = -30;
-/** With music, the track as a whole must be audible too. */
-export const MIN_MUSIC_MEAN_DB = -50;
 
 /** Mean and peak volume in dB of the audio, or null when there is no audio stream. */
 export async function audioLevel(file: string): Promise<{ mean: number; max: number } | null> {

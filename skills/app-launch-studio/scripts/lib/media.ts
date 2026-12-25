@@ -70,7 +70,7 @@ export function parseProbe(streamJson: string, ptsCsv: string): VideoInfo {
 /** A decoded frame differing from the previous one by more than this counts as a change. */
 export const CHANGE_SCORE = 0.000003;
 const CHANGE_FILTER = "scale=402:-2,select='gte(scene\\,0)',metadata=print:key=lavfi.scene_score:file=-";
-/** Everything that decides which frames count as changes: part of the stills cache key. */
+/** Everything that decides which frames count as changes: part of the analysis cache key. */
 export const CHANGE_DETECTION_ID = `${CHANGE_SCORE}|${CHANGE_FILTER}`;
 
 /**

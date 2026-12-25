@@ -1,5 +1,5 @@
 /**
- * 3D films: one small Rust crate per app and concept, rendered with FFrames. The crate holds
+ * 3D films: one small Rust crate per app and idea, rendered with FFrames. The crate holds
  * the direction (story, colours, type, light, camera, music); assets/stage holds what every
  * film shares. These helpers write the crate's skeleton and hand it the recordings.
  */

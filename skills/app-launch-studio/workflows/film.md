@@ -2,8 +2,7 @@
 
 A film made for one app: a real recording on a modelled phone, a camera that travels around
 it, pieces of the interface that rise off the glass. It renders locally with
-[FFrames](https://fframes.studio) (Rust). Use it when the video should impress on its own; use
-[concept](concept.md) → [produce](produce.md) for the flat, faster HyperFrames film in three formats.
+[FFrames](https://fframes.studio) (Rust).
 
 ## What is shared and what is yours
 
@@ -28,8 +27,11 @@ If two apps' films could swap logos, the direction is not done.
 2. **Find the one idea** that belongs to this app: something its interface already does that the
    camera, the light or the music can answer. Examples: an expense splits in three, so three
    rows leave the screen; sixteen accent colours are an equaliser, and picking the dark theme
-   turns the whole film dark. Write it as the comment at the top of `main.rs`.
-3. **Create the film:**
+   turns the whole film dark. Tell the
+   owner in a few lines (the idea, what the viewer sees, the closing words) and get their yes
+   before you build it. Then write it as the comment at the top of `main.rs`.
+3. **Create the film.** `<production-dir>` is `<app>/.app-launch/productions/<id>`; `new` makes it,
+   and the scenarios must be in `app.yaml` and captured:
    `bun scripts/film.ts new <production-dir> <name> --scenario <id> [--scenario <id>]`.
    The first build compiles the engine (one or two minutes); later ones take seconds.
 4. **Lay the timeline first.** With music, choose the tempo, then put the taps on beats:
@@ -41,8 +43,9 @@ If two apps' films could swap logos, the direction is not done.
 6. **Look, fix, repeat:** `bun scripts/film.ts strip <film-dir> -n 24`, and
    `frame <film-dir> 1.2s,9.4s` for full-size stills. Use the checklist below.
 7. **Render:** `bun scripts/film.ts render <film-dir>` writes the MP4 and a contact sheet and
-   runs QA. Give both to the owner. A film is a draft until the owner approves it in their own
-   words; the script records no approval.
+   runs QA. Give both to the owner. A film is a draft until they approve it.
+8. **Approve:** when the owner says yes, `bun scripts/film.ts approve <film-dir> --words "<what
+   they said>"`. It stands for that exact video: any other render is a draft again.
 
 After a recapture, the script refuses to render with the old moments. Run `new` again on the same film: it refreshes the recording and its
 moments and leaves `src/` alone.

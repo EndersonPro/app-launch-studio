@@ -24,7 +24,6 @@ import { type Issue, type Spec, toJsonSchema, validate } from "./schema.ts";
 
 export const SCHEMA_VERSION = 1;
 export const FRAMEWORKS = ["flutter", "expo", "react-native", "ios-native", "unknown"] as const;
-export const FORMATS = ["landscape", "portrait", "social"] as const;
 
 const ENV_KEY = "^[A-Za-z_][A-Za-z0-9_]*$";
 /** Name segments (split on `_`) that mark a variable as secret. */
@@ -178,7 +177,7 @@ export const APP_CONFIG_SPEC: Spec = {
                     mark: {
                       kind: "string",
                       pattern: MARK_NAME,
-                      description: "Names this step's moment in the recording (where the screen answers a tap, where a wait's target appears), so concepts can say at: <mark> instead of seconds. Found from the picture after each capture.",
+                      description: "Names this step's moment in the recording (where the screen answers a tap, where a wait's target appears), so a film can say send+0.4 instead of seconds. Found from the picture after each capture.",
                     },
                   },
                 },
@@ -211,20 +210,6 @@ export const APP_CONFIG_SPEC: Spec = {
           default: ["agent-device", "--platform", "ios", "--udid", "{udid}"],
           description: "agent-device command and target flags; {udid} is replaced. Used to record (recorder: agent-device), and to verify scenario end states when a scenario has verify.selector.",
         },
-      },
-    },
-    production: {
-      kind: "object",
-      properties: {
-        formats: {
-          kind: "array",
-          items: { kind: "string", enum: FORMATS },
-          minItems: 1,
-          default: ["landscape", "portrait", "social"],
-          description: "landscape 16:9 and portrait 9:16 are the full film; social is a short 9:16 cut (socialSeconds) for Reels, TikTok and Shorts.",
-        },
-        sampleSeconds: { kind: "number", min: 4, max: 15, default: 8 },
-        socialSeconds: { kind: "number", min: 6, max: 30, default: 15, description: "Length of the social cut: hook, the core of the demo with dead time cut harder, and the CTA." },
       },
     },
   },
@@ -364,7 +349,6 @@ export interface AppConfig {
     scenarios: Scenario[];
   };
   capture: { codec: "hevc" | "h264"; recorder: "simctl" | "agent-device"; agentDevice: string[] };
-  production: { formats: (typeof FORMATS)[number][]; sampleSeconds: number; socialSeconds: number };
 }
 
 export interface LoadResult {
@@ -403,9 +387,17 @@ export function parseConfig(text: string, configPath: string): LoadResult {
     return { errors: [{ path: "$.schemaVersion", message: `version ${version} is newer than this skill understands (${SCHEMA_VERSION}); update the skill` }], warnings: [] };
   }
 
+  // Files written for the flat HyperFrames films (removed) still load.
+  const old: Issue[] = [];
+  if (data && typeof data === "object" && !Array.isArray(data) && "production" in data) {
+    const { production: _, ...rest } = data as Raw;
+    data = rest;
+    old.push({ path: "$.production", message: "no longer used: a film sets its own format and length. Remove it" });
+  }
   const { value, issues } = validate(APP_CONFIG_SPEC, data);
-  if (issues.length > 0) return { errors: issues, warnings: [] };
-  return resolveConfig(value as Raw, resolve(configPath));
+  if (issues.length > 0) return { errors: issues, warnings: old };
+  const loaded = resolveConfig(value as Raw, resolve(configPath));
+  return { ...loaded, warnings: [...old, ...loaded.warnings] };
 }
 
 function resolveConfig(raw: Raw, configPath: string): LoadResult {
@@ -540,7 +532,6 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
       product: { language: raw.product.language, productDoc, designDoc },
       demo,
       capture: { codec: raw.capture.codec, recorder: raw.capture.recorder, agentDevice: [...raw.capture.agentDevice] },
-      production: { formats: [...new Set(raw.production.formats as AppConfig["production"]["formats"])], sampleSeconds: raw.production.sampleSeconds, socialSeconds: raw.production.socialSeconds },
     },
   };
 }

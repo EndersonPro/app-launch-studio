@@ -54,6 +54,9 @@ test('send money', async ({ app, screen }) => {
   the film takes a part of it (`area.part(..)`).
 - `film.hold(ms)` leaves time to read: without it tests run too fast to film.
 - Check the end state with `expect` inside the test. A test that fails is not a capture.
+- **Start on a still screen.** A carousel, an animation that loops or a countdown differs on every
+  take. Get past it off camera, and never race a timer with a tap: let the app act by itself and
+  wait for the result.
 - Synthetic data only. Everything between `record`'s braces is on camera.
 
 Then in `app.yaml`, and capture as usual (`--repeat` too):

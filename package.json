@@ -2,7 +2,7 @@
   "name": "app-launch-studio",
   "version": "0.0.0",
   "private": true,
-  "description": "Agent Skill that turns real mobile app recordings into launch videos, rendered locally with HyperFrames.",
+  "description": "Agent Skill that turns real mobile app recordings into launch videos, rendered locally.",
   "license": "MIT",
   "type": "module",
   "packageManager": "bun@1.4.5",
@@ -11,7 +11,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "test:integration": "bun test ./tests/integration/capture.integration.ts ./tests/integration/compose.integration.ts ./tests/integration/produce.integration.ts",
+    "test:integration": "bun test ./tests/integration/capture.integration.ts",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun test && bun run test:integration"
   },

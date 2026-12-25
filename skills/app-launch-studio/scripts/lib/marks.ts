@@ -1,10 +1,10 @@
 /**
- * Marks: named moments of a capture, so concepts say `at: send` instead of `at: 13.7`.
+ * Marks: named moments of a capture, so a film says "send" instead of 13.7.
  *
  * A scene step may carry `mark: <name>` in app.yaml. After a recording, every step's
- * moment is found in the video (capture time), and concept zooms and sound cues can name
- * it, with an optional offset: `send`, `send+0.4`, `draft-0.2`. A recapture moves the
- * moments with the footage; the concept does not change (nor its approval).
+ * moment is found in the video (capture time), and the film names
+ * it, with an optional offset: `send`, `send+0.4`, `draft-0.2` (assets/stage reads them). A
+ * recapture moves the moments with the footage; the film's code does not change.
  *
  * The simulator recorder's clock runs at a near-constant offset from the wall clock (about
  * -1.1 s on a light app, -2.2 s on a busy one), but it drops frames while the app is busy:
@@ -93,10 +93,6 @@ const AT_END = new Set(["maestro", "run", "replay"]);
 
 /** A mark's name: words joined by hyphens, each starting with a letter (so `send-0.2` is unambiguous). */
 export const MARK_NAME = "^[a-z][a-z0-9]*(-[a-z][a-z0-9]*)*$";
-const NAME = "[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*";
-/** `name`, `name+0.4`, `name-0.25`. */
-export const MOMENT_PATTERN = `^${NAME}([+-][0-9]+(\\.[0-9]+)?)?$`;
-const MOMENT = new RegExp(`^(${NAME})(?:([+-])([0-9]+(?:\\.[0-9]+)?))?$`);
 
 /** Changes that follow at least `gap` seconds of stillness. */
 export function onsets(changes: number[], gap = ONSET_GAP): number[] {
@@ -300,94 +296,6 @@ export function captureMoments(moments: Moment[], names: (string | undefined)[],
   return { marks, taps };
 }
 
-/** A time in a concept: capture seconds, or a mark with an optional offset. */
-export type MomentRef = number | string;
-
-/** Resolves `ref` against a capture's marks; a string error when the mark is unknown. */
-export function resolveMoment(ref: MomentRef, marks: Record<string, Mark>): number | string {
-  if (typeof ref === "number") return ref;
-  const m = MOMENT.exec(ref);
-  if (!m) return `"${ref}" is not a mark (name, name+seconds or name-seconds)`;
-  const mark = Object.hasOwn(marks, m[1] as string) ? marks[m[1] as string] : undefined;
-  if (!mark) {
-    const known = Object.keys(marks);
-    return `no mark "${m[1]}"${known.length ? ` (marks: ${known.join(", ")})` : " (the scene has no marks: add mark: <name> to its steps)"}`;
-  }
-  const offset = m[2] ? (m[2] === "-" ? -1 : 1) * Number(m[3]) : 0;
-  return round(Math.max(0, mark.t + offset));
-}
-
-/** A resolved time. Throws on a mark: concepts are resolved (resolveMoments) before rendering. */
-export function seconds(ref: MomentRef): number {
-  if (typeof ref === "number") return ref;
-  throw new Error(`mark "${ref}" was not resolved against its capture`);
-}
-
-/** The mark name a reference uses, or null for plain seconds. */
-export function markName(ref: MomentRef): string | null {
-  if (typeof ref === "number") return null;
-  return MOMENT.exec(ref)?.[1] ?? ref;
-}
-
 function round(n: number): number {
   return Math.round(n * 1000) / 1000;
-}
-
-/**
- * The concept with every mark replaced by capture seconds, from the captures' marks. Errors
- * name the beat or cue: an unknown mark, or zooms out of order once resolved. A mark-based zoom
- * that a faster take overlaps with the next one ends where the next one starts.
- */
-export function resolveMoments<C extends ConceptLike>(concept: C, marksOf: (scenario: string) => Record<string, Mark> | undefined): { concept: C; errors: string[] } {
-  const errors: string[] = [];
-  const out = structuredClone(concept);
-  let failed = false;
-  const resolve = (ref: MomentRef, scenario: string, where: string): number => {
-    const marks = marksOf(scenario);
-    if (!marks && typeof ref === "string") {
-      errors.push(`${where}: no capture of "${scenario}" to find mark "${markName(ref)}" in (run capture.ts)`);
-      failed = true;
-      return 0;
-    }
-    const r = resolveMoment(ref, marks ?? {});
-    if (typeof r === "string") {
-      errors.push(`${where}: ${r}`);
-      failed = true;
-      return 0;
-    }
-    return r;
-  };
-  for (const b of out.style.beats) {
-    if (!b.scenario || !b.zooms) continue;
-    const scenario = b.scenario;
-    const written = b.zooms.map((z) => ({ at: z.at, until: z.until }));
-    b.zooms.forEach((z, k) => {
-      z.at = resolve(z.at, scenario, `beat ${b.id} zoom ${k + 1} at`);
-      z.until = resolve(z.until, scenario, `beat ${b.id} zoom ${k + 1} until`);
-      if (failed) return; // order means nothing next to an unknown mark
-      if ((z.until as number) <= (z.at as number)) errors.push(`beat ${b.id} zoom ${k + 1}: until (${z.until}s) is not after at (${z.at}s) in this capture`);
-      const prev = b.zooms?.[k - 1];
-      if (!prev || (z.at as number) >= (prev.until as number)) return;
-      // Marks move with the recording: a faster take can bring the next moment in before the
-      // previous zoom's mark-based end. The next zoom's start wins. Plain seconds that overlap
-      // are the author's mistake and stay an error.
-      const fromMarks = markName(written[k - 1]?.until ?? 0) !== null || markName(written[k]?.at ?? 0) !== null;
-      if (fromMarks && (z.at as number) > (prev.at as number)) prev.until = z.at;
-      else errors.push(`beat ${b.id} zoom ${k + 1}: starts at ${z.at}s, before zoom ${k} ends (${prev.until}s)`);
-    });
-  }
-  (out.audio?.sfx ?? []).forEach((cue, k) => {
-    if (!cue.scenario) return;
-    const scenario = cue.scenario;
-    if (cue.at !== undefined) cue.at = resolve(cue.at, scenario, `sfx ${k + 1} (${cue.kind}) at`);
-    if (cue.until !== undefined) cue.until = resolve(cue.until, scenario, `sfx ${k + 1} (${cue.kind}) until`);
-    if (!failed && cue.kind === "typing" && cue.at !== undefined && cue.until !== undefined && (cue.until as number) <= (cue.at as number)) errors.push(`sfx ${k + 1} (typing): until (${cue.until}s) is not after at (${cue.at}s) in this capture`);
-  });
-  return { concept: out, errors };
-}
-
-/** What resolveMoments reads of a concept (kept structural, so this module needs no concept import). */
-interface ConceptLike {
-  style: { beats: { id: string; scenario?: string; zooms?: { at: MomentRef; until: MomentRef }[] }[] };
-  audio?: { sfx?: { kind: string; scenario?: string; at?: MomentRef; until?: MomentRef }[] };
 }

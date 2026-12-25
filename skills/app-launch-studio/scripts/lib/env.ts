@@ -1,10 +1,9 @@
 /**
- * Environment for every external tool we launch (HyperFrames, agent-device, ffmpeg...).
+ * Environment for every external tool we launch (agent-device, e2e, Cargo, ffmpeg...).
  *
- * HyperFrames' media-use picks HeyGen TTS when HEYGEN_* is set and Gemini captioning when
- * GEMINI_API_KEY is set, so those keys must never reach it. This only cleans the process
- * environment: a `.env` file in the working directory can still carry them, and doctor has
- * to check for that separately.
+ * Tools may turn a paid provider on by themselves when they find its key, so those keys never
+ * reach them. This only cleans the process environment: a `.env` file in the working directory
+ * can still carry them, and doctor checks for that separately.
  */
 
 /** Keys that would let a tool spend money or send media to a third party. */
@@ -25,7 +24,6 @@ export const PAID_PROVIDER_KEYS = [
 
 export const TELEMETRY_OFF = {
   DO_NOT_TRACK: "1",
-  HYPERFRAMES_NO_TELEMETRY: "1",
   DISABLE_TELEMETRY: "1",
 } as const;
 
