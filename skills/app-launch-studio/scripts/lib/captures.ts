@@ -81,6 +81,11 @@ export async function captureMarks(dir: string, file: string, scenario: Scenario
   } catch {
     return none;
   }
+  // Marks go by step number: steps edited since the take would name the wrong moments.
+  const filmedSteps = events.filter((e) => e.event === "step.start").map((e) => (e.detail ?? "").split(" ")[1]);
+  if (scene && (filmedSteps.length !== scene.length || scene.some((s, i) => s.action !== filmedSteps[i]))) {
+    throw new Error(`the steps of "${scenario?.id}" changed since it was recorded: run capture.ts again`);
+  }
   // tapAt knows its point from app.yaml (captures from before step.point events have none).
   const timings = stepTimings(events, steps.map((s) => s.action)).map((t) => {
     const st = scene?.[t.index - 1];

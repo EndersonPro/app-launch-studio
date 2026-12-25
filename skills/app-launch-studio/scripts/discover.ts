@@ -11,7 +11,7 @@
  * and never prints file contents beyond small identifiers. Exit 0, or 2 on bad arguments.
  */
 import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { basename, dirname, join, normalize, relative, resolve } from "node:path";
 import { bundleIdsFromPbxproj, detectFramework, type Framework } from "./doctor.ts";
 import { finish } from "./lib/output.ts";
 import { run } from "./lib/run.ts";
@@ -36,6 +36,8 @@ export interface Discovery {
     displayName?: Fact;
     description?: Fact;
     version?: Fact;
+    /** The store icon (a PNG in the repo). */
+    icon?: Fact;
     iosBundleIds: Fact[];
     androidApplicationIds: Fact[];
     languages: Fact[];
@@ -75,7 +77,8 @@ export async function listFiles(root: string): Promise<string[]> {
   return files.filter((f) => !f.split("/").slice(0, -1).some((part) => SKIP_DIRS.has(part)));
 }
 
-function walk(root: string, dir: string, out: string[] = []): string[] {
+/** Files under `dir`, relative to `root`, without dependency and build folders or symlinks. */
+export function walk(root: string, dir: string, out: string[] = []): string[] {
   let entries: string[];
   try {
     entries = readdirSync(dir);
@@ -142,8 +145,8 @@ export function classify(files: string[]): Discovery["files"] & { truncated: Rec
     else if (!supports && (/^(integration_test|e2e|detox|uitests?)\//.test(lower) || /uitests?\//.test(lower))) push("integrationTests", f);
 
     if (/\.(ttf|otf|woff2?)$/.test(name) && !isHidden) push("fonts", f);
-    if (!isHidden && SOURCE_EXT.test(name) && isThemeFile(name) && !lower.startsWith("test/")) push("theme", f);
-    if (!isHidden && /\.(svg|png|pdf)$/.test(name) && /(logo|brand|mascot|wordmark|app[-_]?icon|icon_app|feature[-_ ]?graphic)/.test(lower) && !lower.includes("appiconset") && !lower.includes("mipmap")) push("brandAssets", f);
+    if (!isHidden && ((SOURCE_EXT.test(name) && isThemeFile(name) && !lower.startsWith("test/")) || lower.endsWith(".colorset/contents.json"))) push("theme", f);
+    if (!isHidden && /\.(svg|png|pdf)$/.test(name) && /(logo|brand|mascot|wordmark|app[-_]?icon|icon_app|(^|\/)icon\.png$|feature[-_ ]?graphic)/.test(lower) && !lower.includes("appiconset") && !lower.includes("mipmap")) push("brandAssets", f);
     if (!isHidden && /(seed|fixture|demo|mock[-_]?data|sample[-_]?data|emulator)/.test(lower) && !/\.(png|jpe?g|webp)$/.test(name) && !lower.startsWith("test/")) push("demoData", f);
     if (!isHidden && /^(launch|marketing|aso|press|store)\//.test(lower) && TEXT_DOC.test(name)) push("marketing", f);
     if (/(^|\/)screenshots?\//.test(lower) && /\.(png|jpe?g)$/.test(name)) push("screenshots", f);
@@ -328,8 +331,11 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     const appJson = readSmall(join(root, "app.json"));
     if (appJson) {
       try {
-        const expo = (JSON.parse(appJson) as { expo?: { name?: string; ios?: { bundleIdentifier?: string }; android?: { package?: string } } }).expo;
+        const expo = (JSON.parse(appJson) as { expo?: { name?: string; icon?: string; version?: string; ios?: { bundleIdentifier?: string; icon?: unknown }; android?: { package?: string } } }).expo;
         if (expo?.name) out.displayName = { value: expo.name, source: "app.json" };
+        if (expo?.version) out.version = { value: expo.version, source: "app.json" };
+        const icon = [expo?.ios?.icon, expo?.icon].find((i): i is string => typeof i === "string" && /\.png$/i.test(i));
+        if (icon && files.includes(normalize(icon))) out.icon = { value: normalize(icon), source: "app.json" };
         if (expo?.ios?.bundleIdentifier) out.iosBundleIds.push({ value: expo.ios.bundleIdentifier, source: "app.json" });
         if (expo?.android?.package) out.androidApplicationIds.push({ value: expo.android.package, source: "app.json" });
       } catch {
@@ -343,6 +349,15 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     for (const id of text ? bundleIdsFromPbxproj(text) : []) {
       if (!out.iosBundleIds.some((x) => x.value === id)) out.iosBundleIds.push({ value: id, source: f });
     }
+    const setting = (key: string) => {
+      const v = new RegExp(`\\b${key} = "?([^";]+)"?;`).exec(text ?? "")?.[1]?.trim();
+      return v && !v.includes("$") ? v : undefined;
+    };
+    const shown = setting("INFOPLIST_KEY_CFBundleDisplayName");
+    const version = setting("MARKETING_VERSION");
+    if (shown && !out.displayName) out.displayName = { value: shown, source: f };
+    if (version && !out.version) out.version = { value: version, source: f };
+    if (framework === "ios-native" && !out.name) out.name = { value: basename(dirname(f), ".xcodeproj"), source: f };
   }
   for (const f of files.filter((p) => /(^|\/)app\/build\.gradle(\.kts)?$/.test(p))) {
     const text = readSmall(join(root, f));
@@ -354,7 +369,23 @@ async function facts(root: string, framework: Framework, files: string[]): Promi
     const name = (await plistString(join(root, f), "CFBundleDisplayName")) ?? (await plistString(join(root, f), "CFBundleName"));
     if (name && !out.displayName) out.displayName = { value: name, source: `${f} (CFBundleDisplayName)` };
   }
+  // The largest picture of the iOS icon set is the one the store shows.
+  const icons = files.filter((p) => /\.appiconset\/[^/]+\.png$/i.test(p) && !/(^|\/)(macos|watch\w*|tvos)\//i.test(p));
+  const size = (p: string) => pngWidth(join(root, p));
+  const largest = icons.map((p) => ({ p, w: size(p) })).sort((a, b) => b.w - a.w)[0];
+  if (!out.icon && largest && largest.w > 0) out.icon = { value: largest.p, source: largest.p };
   return out;
+}
+
+/** Width of a PNG from its header; 0 when it is not one. */
+function pngWidth(path: string): number {
+  try {
+    if (!lstatSync(path).isFile()) return 0;
+    const head = readFileSync(path).subarray(0, 24);
+    return head.toString("latin1", 1, 4) === "PNG" ? head.readUInt32BE(16) : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export async function discover(rootArg: string): Promise<Discovery> {

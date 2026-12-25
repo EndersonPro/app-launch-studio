@@ -14,6 +14,7 @@ import { type AppConfig, loadConfig } from "./lib/config.ts";
 import { isPaidProviderKey } from "./lib/env.ts";
 import { finish } from "./lib/output.ts";
 import { compareVersions, extractVersion, run } from "./lib/run.ts";
+import { needsAgentDevice } from "./lib/scene.ts";
 import { VERSIONS } from "./lib/versions.ts";
 
 export type Status = "ok" | "warn" | "fail";
@@ -26,6 +27,8 @@ export interface Check {
   detail: string;
   version?: string;
   hint?: string;
+  /** Homebrew packages that fix it. */
+  brew?: string[];
 }
 
 export interface Report {
@@ -33,6 +36,8 @@ export interface Report {
   ok: boolean;
   platform: "ios";
   durationMs: number;
+  /** What the developer runs to fix the required checks that fail; empty when ready. */
+  install: string[];
   checks: Check[];
 }
 
@@ -114,7 +119,8 @@ export function detectFramework(appRoot: string): Framework {
       // Unreadable package.json: fall through.
     }
   }
-  if (safeReaddir(appRoot).some((f) => f.endsWith(".xcodeproj") || f.endsWith(".xcworkspace"))) return "ios-native";
+  const isProject = (f: string) => f.endsWith(".xcodeproj") || f.endsWith(".xcworkspace");
+  if (safeReaddir(appRoot).some(isProject) || safeReaddir(join(appRoot, "ios")).some(isProject)) return "ios-native";
   return "unknown";
 }
 
@@ -131,12 +137,12 @@ function safeReaddir(dir: string): string[] {
 async function versionCheck(
   id: string,
   argv: string[],
-  opts: { required: boolean; min?: string; hint: string },
+  opts: { required: boolean; min?: string; hint: string; brew?: string[] },
 ): Promise<Check> {
   const r = await run(argv, { timeoutMs: PROBE_TIMEOUT_MS });
   if (r.code !== 0) {
     const detail = r.timedOut ? `${argv[0]} did not answer within ${PROBE_TIMEOUT_MS / 1000} s` : `${argv[0]} not found or not working`;
-    return { id, status: opts.required ? "fail" : "warn", required: opts.required, detail, hint: opts.hint };
+    return { id, status: opts.required ? "fail" : "warn", required: opts.required, detail, hint: opts.hint, ...(opts.brew ? { brew: opts.brew } : {}) };
   }
   const version = extractVersion(r.stdout || r.stderr) ?? "unknown";
   if (opts.min && version !== "unknown" && compareVersions(version, opts.min) < 0) {
@@ -158,17 +164,19 @@ function bunCheck(): Check {
   };
 }
 
+const FILM_BREW = ["pkg-config", "x264"];
+
 /** Rust and the libraries FFrames links: every film is built with them (workflows/film.md). */
 async function filmChecks(): Promise<Check[]> {
   const [rust, libs] = await Promise.all([
-    versionCheck("rust", ["cargo", "--version"], { required: true, min: VERSIONS.rustMin, hint: "https://rustup.rs (the developer installs it)" }),
+    versionCheck("rust", ["cargo", "--version"], { required: true, min: VERSIONS.rustMin, hint: "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y" }),
     run(["pkg-config", "--exists", "x264"], { timeoutMs: PROBE_TIMEOUT_MS }),
   ]);
   return [
     rust,
     libs.code === 0
       ? { id: "film-libraries", status: "ok", required: true, detail: "pkg-config finds x264" }
-      : { id: "film-libraries", status: "fail", required: true, detail: "pkg-config or x264 is missing", hint: "brew install pkg-config x264 x265 opus nasm ninja" },
+      : { id: "film-libraries", status: "fail", required: true, detail: "pkg-config or x264 is missing", hint: `brew install ${FILM_BREW.join(" ")}`, brew: FILM_BREW },
   ];
 }
 
@@ -201,7 +209,7 @@ async function bootedCheck(): Promise<Check> {
   const r = await run(["xcrun", "simctl", "list", "devices", "booted", "-j"], { timeoutMs: PROBE_TIMEOUT_MS });
   if (r.code !== 0) return { id: "booted-simulator", status: "warn", required: false, detail: "could not list booted simulators" };
   const names = parseBootedDevices(r.stdout);
-  return { id: "booted-simulator", status: "ok", required: false, detail: names.length > 0 ? `booted: ${names.join(", ")}` : "no simulator booted; capture boots one" };
+  return { id: "booted-simulator", status: "ok", required: false, detail: names.length > 0 ? `booted: ${names.join(", ")}` : "no simulator booted; capture boots the newest iPhone, or demo.ios.device" };
 }
 
 async function diskCheck(path: string): Promise<Check> {
@@ -246,13 +254,12 @@ function paidKeysCheck(dirs: string[]): Check {
 
 // ---------------------------------------------------------------- app checks
 
-function findSimulatorApps(appRoot: string, framework: Framework): string[] {
+export function findSimulatorApps(appRoot: string, framework: Framework): string[] {
+  const products = [join(appRoot, "ios", "build", "Build", "Products"), join(appRoot, "build", "Build", "Products"), join(appRoot, "build")];
   const dirs =
     framework === "flutter"
       ? [join(appRoot, "build", "ios", "iphonesimulator")]
-      : safeReaddir(join(appRoot, "ios", "build", "Build", "Products"))
-          .filter((d) => d.endsWith("-iphonesimulator"))
-          .map((d) => join(appRoot, "ios", "build", "Build", "Products", d));
+      : products.flatMap((p) => safeReaddir(p).filter((d) => d.endsWith("-iphonesimulator")).map((d) => join(p, d)));
   return dirs.flatMap((dir) => safeReaddir(dir).filter((f) => f.endsWith(".app")).map((f) => join(dir, f)));
 }
 
@@ -266,16 +273,17 @@ function iosBundleIds(appRoot: string, framework: Framework): string[] {
       // Fall back to the native project.
     }
   }
-  const iosDir = join(appRoot, "ios");
-  return safeReaddir(iosDir)
-    .filter((f) => f.endsWith(".xcodeproj"))
-    .flatMap((proj) => {
-      try {
-        return bundleIdsFromPbxproj(readFileSync(join(iosDir, proj, "project.pbxproj"), "utf8"));
-      } catch {
-        return [];
-      }
-    });
+  return [join(appRoot, "ios"), appRoot].flatMap((dir) =>
+    safeReaddir(dir)
+      .filter((f) => f.endsWith(".xcodeproj"))
+      .flatMap((proj) => {
+        try {
+          return bundleIdsFromPbxproj(readFileSync(join(dir, proj, "project.pbxproj"), "utf8"));
+        } catch {
+          return [];
+        }
+      }),
+  );
 }
 
 async function appChecks(appRoot: string, runtimes: Promise<SimRuntime[]>): Promise<Check[]> {
@@ -315,7 +323,7 @@ async function appChecks(appRoot: string, runtimes: Promise<SimRuntime[]>): Prom
 }
 
 export async function configCheck(path: string): Promise<Check[]> {
-  if (!existsSync(path)) return [{ id: "app-config", status: "warn", required: false, detail: "no .app-launch/app.yaml yet", hint: "Run the onboard workflow" }];
+  if (!existsSync(path)) return [{ id: "app-config", status: "warn", required: false, detail: "no .app-launch/app.yaml yet", hint: "bun scripts/init.ts <app-root> writes a first one (workflows/onboard.md)" }];
   const { config, errors, warnings } = await loadConfig(path);
   if (errors.length > 0 || !config) {
     const first = errors.slice(0, 3).map((e) => `${e.path}: ${e.message}`).join("; ");
@@ -323,7 +331,7 @@ export async function configCheck(path: string): Promise<Check[]> {
   }
   const note = warnings.length > 0 ? `; ${warnings.length} warning(s): ${warnings.map((w) => w.message).join("; ")}` : "";
   const out: Check[] = [{ id: "app-config", status: "ok", required: false, detail: `${path} is valid${note}` }];
-  out.push(await appAgentDeviceCheck(config.capture.agentDevice, config.capture.recorder === "agent-device" || config.demo.scenarios.some((s) => s.runner === "scene")));
+  out.push(await appAgentDeviceCheck(config.capture.agentDevice, config.capture.recorder === "agent-device" || config.demo.scenarios.some((s) => needsAgentDevice(s.scene))));
   out.push(demoModeCheck(config));
   return out;
 }
@@ -397,8 +405,8 @@ export async function doctor(options: { appRoot?: string; cwd?: string } = {}): 
   const pending: Promise<Check | Check[]>[] = [
     Promise.resolve(bunCheck()),
     versionCheck("node", ["node", "--version"], { required: false, min: VERSIONS.nodeMin, hint: `Only for e2e.com demo tests (runner: e2e): install Node >= ${VERSIONS.nodeMin}` }),
-    versionCheck("ffmpeg", ["ffmpeg", "-version"], { required: true, hint: "brew install ffmpeg" }),
-    versionCheck("ffprobe", ["ffprobe", "-version"], { required: true, hint: "brew install ffmpeg" }),
+    versionCheck("ffmpeg", ["ffmpeg", "-version"], { required: true, hint: "brew install ffmpeg", brew: ["ffmpeg"] }),
+    versionCheck("ffprobe", ["ffprobe", "-version"], { required: true, hint: "brew install ffmpeg", brew: ["ffmpeg"] }),
     xcodeCheck(),
     runtimes.then((r) => r.check),
     bootedCheck(),
@@ -421,8 +429,16 @@ export async function doctor(options: { appRoot?: string; cwd?: string } = {}): 
     ok: checks.every((c) => !(c.required && c.status === "fail")),
     platform: "ios",
     durationMs: Math.round(performance.now() - started),
+    install: installSteps(checks),
     checks,
   };
+}
+
+/** One `brew install` for everything it can fix, then the rest, in order. */
+export function installSteps(checks: Check[]): string[] {
+  const failing = checks.filter((c) => c.required && c.status === "fail");
+  const brew = [...new Set(failing.flatMap((c) => c.brew ?? []))];
+  return [...(brew.length > 0 ? [`brew install ${brew.join(" ")}`] : []), ...new Set(failing.filter((c) => !c.brew && c.hint).map((c) => c.hint as string))];
 }
 
 export function parseArgs(argv: string[]): { appRoot?: string } {

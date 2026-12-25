@@ -24,6 +24,7 @@ describe("film helpers", () => {
     const stage = line(readFileSync(join(SKILL, "assets", "stage", "Cargo.toml"), "utf8"));
     expect(stage).toContain(`"=${VERSIONS.fframes}"`);
     expect(line(filmCargo("/p/films/a", "/s/stage"))).toBe(stage);
+    expect(readFileSync(join(SKILL, "assets", "stage", "Cargo.lock"), "utf8")).toContain(`name = "fframes"\nversion = "${VERSIONS.fframes}"`);
     expect(filmCargo("/p/films/a", "/s/stage")).toContain('stage = { path = "../../../s/stage" }');
   });
 
@@ -62,7 +63,8 @@ describe("film.ts", () => {
     const capture = join(app, "captures", "pay");
     const production = join(app, "productions", "v1");
     mkdirSync(capture, { recursive: true });
-    writeFileSync(join(app, "app.yaml"), "schemaVersion: 1\napp: { name: Demo, root: .., framework: flutter }\ndemo:\n  ios: { bundleId: dev.demo, device: iPhone 17 Pro }\n  scenarios:\n    - { id: pay, description: Pays, benefit: b, runner: import, file: captures/pay/raw.mp4 }\n");
+    writeFileSync(join(app, "app.yaml"), "schemaVersion: 1\napp: { name: Demo, root: .., icon: icon.png, framework: flutter }\ndemo:\n  ios: { bundleId: dev.demo, device: iPhone 17 Pro }\n  scenarios:\n    - { id: pay, description: Pays, benefit: b, runner: import, file: captures/pay/raw.mp4 }\n");
+    writeFileSync(join(app, "icon.png"), "png");
     const raw = join(capture, "raw.mp4");
     const made = Bun.spawnSync(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=120x260:rate=10:duration=1", raw]);
     expect(made.exitCode).toBe(0);
@@ -78,6 +80,8 @@ describe("film.ts", () => {
     const main = join(film, "src", "main.rs");
     expect(readFileSync(main, "utf8")).toContain('"pay"');
     expect(readFileSync(main, "utf8")).not.toContain("SCENARIO_ID");
+    expect(readlinkSync(join(film, "media", "icon.png"))).toBe(join(app, "icon.png"));
+    expect(existsSync(join(film, "Cargo.lock"))).toBe(true);
 
     // The owner's approval belongs to one video: another render is a draft again.
     expect(cli("approve", film, "--words", "me gusta").code).toBe(1);
@@ -102,7 +106,10 @@ describe("film.ts", () => {
     expect(lstatSync(join(film, "media", "pay.mp4")).isSymbolicLink()).toBe(true);
     expect(existsSync(raw)).toBe(true);
     expect(JSON.parse(readFileSync(join(film, "takes", "pay.json"), "utf8")).source.mtimeMs).toBe(1000);
-    // Its package name is not this folder's: another film's program could answer.
+    // Nothing to point at this folder: say so instead of building something else.
     expect(cli("render", film).out.errors?.[0]).toContain(`${film}/Cargo.toml`);
+    // A film whose scenario is gone keeps its take, and `new` without names refreshes the rest.
+    writeFileSync(join(film, "takes", "gone.json"), "{}");
+    expect(cli("new", production, "demo").out).toMatchObject({ ok: true, scenarios: ["pay"] });
   });
 });

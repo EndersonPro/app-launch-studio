@@ -43,7 +43,7 @@ describe("valid configs", () => {
     expect(config?.demo.mode).toBeUndefined();
     expect(config?.app).toEqual({ name: "Orbit", root, framework: "unknown" });
     expect(config?.product).toEqual({ language: "en", productDoc: join(root, ".app-launch", "PRODUCT.md"), designDoc: join(root, ".app-launch", "DESIGN.md") });
-    expect(config?.capture).toEqual({ codec: "hevc", recorder: "simctl", agentDevice: ["agent-device", "--platform", "ios", "--udid", "{udid}"] });
+    expect(config?.capture).toEqual({ codec: "hevc", recorder: "simctl", agentDevice: ["agent-device", "--platform", "ios", "--udid", "{udid}", "--session", "app-launch-{udid}"] });
     expect(config?.demo.scenarios[0]).toEqual({
       id: "home-ledger",
       description: "Home shows who owes what",

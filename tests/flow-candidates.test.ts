@@ -1,154 +1,132 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { candidatesFor, scenarioDraftFor } from "../skills/app-launch-studio/scripts/lib/flow-candidates.ts";
 import { runFlowCandidates } from "../skills/app-launch-studio/scripts/flow-candidates.ts";
-import { loadConfig, parseConfig } from "../skills/app-launch-studio/scripts/lib/config.ts";
+import { init } from "../skills/app-launch-studio/scripts/init.ts";
+import { loadConfig } from "../skills/app-launch-studio/scripts/lib/config.ts";
+import { candidatesFor, type ScenarioDraft, withScenarios } from "../skills/app-launch-studio/scripts/lib/flow-candidates.ts";
 
-const files = {
-  e2eFlows: [
-    { path: ".maestro/flows/02_settings.yaml", appId: "com.example.notes", name: "Settings" },
-    { path: ".maestro/flows/01_create_note.yaml", appId: "com.example.notes", name: "Create a note" },
-  ],
-  e2eTests: [],
-  integrationTests: ["integration_test/note_flow_test.dart"],
+/** A PNG header: enough to know its width. */
+const png = (width: number) => {
+  const b = Buffer.alloc(24);
+  b.write("\x89PNG\r\n", 0, "latin1");
+  b.writeUInt32BE(width, 16);
+  return b;
 };
 
-describe("flow candidates", () => {
-  test("returns stable candidates with source and visible-benefit guidance", () => {
-    const first = candidatesFor(files);
-    expect(candidatesFor(files)).toEqual(first);
-    expect(first.map((candidate) => candidate.source)).toEqual([
-      ".maestro/flows/01_create_note.yaml",
-      ".maestro/flows/02_settings.yaml",
-      "integration_test/note_flow_test.dart",
+function app() {
+  const root = mkdtempSync(join(tmpdir(), "als-flow-"));
+  const put = (path: string, text: string | Buffer) => {
+    mkdirSync(join(root, path, ".."), { recursive: true });
+    writeFileSync(join(root, path), text);
+  };
+  put("package.json", '{ "name": "tasks", "dependencies": { "expo": "1" } }');
+  put("app.json", '{ "expo": { "name": "Orbit Tasks", "version": "2.1.0", "ios": { "bundleIdentifier": "org.example.tasks" } } }');
+  put("ios/Tasks/Images.xcassets/AppIcon.appiconset/small.png", png(60));
+  put("ios/Tasks/Images.xcassets/AppIcon.appiconset/store.png", png(1024));
+  put(".maestro/flows/add-task.yaml", "appId: org.example.tasks\nname: Add a task\n---\n- launchApp\n");
+  put(".maestro/flows/android.yaml", "appId: org.example.android\n---\n- tapOn: x\n");
+  put("integration_test/task_test.dart", "void main() {}");
+  put("tool/e2e/e2e.config.ts", "");
+  put("tool/e2e/package.json", "{}");
+  put("tool/e2e/tests/01_login.e2e.ts", "test('01_login', { tags: ['base'] }, async () => {});");
+  put("other/loose.e2e.ts", "no project around it");
+  return { root, put, config: join(root, ".app-launch", "app.yaml") };
+}
+type Listed = { id: string; kind: string; source: string; name: string; films?: boolean }[];
+const list = async (root: string) => (await runFlowCandidates(["list", root])).output.candidates as Listed;
+
+describe("from an app to its first scenarios", () => {
+  test("init writes a valid app.yaml with what the repo says, once", async () => {
+    const { root, config } = app();
+    const made = await init(root);
+    expect(made).toMatchObject({ ok: true, config });
+    expect(made.confirm?.join()).toContain("demo.mode");
+    const loaded = await loadConfig(config);
+    expect(loaded.errors).toEqual([]);
+    expect(loaded.warnings.map((w) => w.path)).toEqual(["$.demo.scenarios", "$.demo.mode"]);
+    expect(loaded.config).toMatchObject({ app: { name: "Orbit Tasks", root, framework: "expo", icon: join(root, "ios/Tasks/Images.xcassets/AppIcon.appiconset/store.png") }, demo: { ios: { bundleId: "org.example.tasks" }, scenarios: [] } });
+    expect(readFileSync(join(root, ".app-launch", ".gitignore"), "utf8")).toContain("captures/");
+    writeFileSync(config, "mine");
+    expect((await init(root)).ok).toBe(false);
+    expect(readFileSync(config, "utf8")).toBe("mine");
+  });
+
+  test("init can live outside the app, and asks for a bundle id it cannot find", async () => {
+    const { root } = app();
+    const dir = join(mkdtempSync(join(tmpdir(), "als-out-")), "launch");
+    const made = await init(root, { dir });
+    expect((await loadConfig(made.config as string)).config?.app.root).toBe(root);
+    expect((await runFlowCandidates(["list", made.config as string])).output.root).toBe(root);
+    const bare = mkdtempSync(join(tmpdir(), "als-bare-"));
+    expect((await init(bare)).error).toContain("--bundle-id");
+    expect((await init(bare, { bundleId: "org.example.bare" })).ok).toBe(true);
+  });
+
+  test("lists every kind of test, with stable ids, and not a test project's own files", async () => {
+    const { root } = app();
+    const candidates = await list(root);
+    expect(candidates.map((c) => [c.kind, c.source, c.name])).toEqual([
+      ["maestro", ".maestro/flows/add-task.yaml", "Add a task"],
+      ["maestro", ".maestro/flows/android.yaml", "android"],
+      ["integration", "integration_test/task_test.dart", "task test"],
+      ["e2e", "tool/e2e/tests/01_login.e2e.ts", "01_login"],
     ]);
-    expect(first.every((candidate) => candidate.id && candidate.benefitPrompt.includes("visible"))).toBe(true);
-    expect(first[0]).toMatchObject({ kind: "maestro", name: "Create a note", appId: "com.example.notes" });
-    expect(first[2]).toMatchObject({ kind: "integration", name: "note flow test" });
+    expect(await list(root)).toEqual(candidates);
   });
 
-  test("creates scenarios only for the human selections and keeps source paths", () => {
-    const candidates = candidatesFor(files);
-    const selected = scenarioDraftFor(candidates, [{ id: candidates[0]!.id, benefit: "Save a note in one place." }], {
-      appRoot: "/apps/notes",
-      configDir: "/apps/notes/.app-launch",
-      iosBundleId: "com.example.notes",
-    });
-    expect(selected).toEqual([{
-      id: candidates[0]!.id,
-      description: "Create a note",
-      benefit: "Save a note in one place.",
-      runner: "scene",
-      steps: [{ maestro: "../.maestro/flows/01_create_note.yaml" }],
-    }]);
-  });
-
-  test("requires explicit benefit and command argv for integration tests", () => {
-    const candidates = candidatesFor(files);
-    expect(() => scenarioDraftFor(candidates, [{ id: candidates[0]!.id, benefit: "  " }], {
-      appRoot: "/apps/notes", configDir: "/apps/notes/.app-launch", iosBundleId: "com.example.notes",
-    })).toThrow("visible user benefit");
-    expect(() => scenarioDraftFor(candidates, [{ id: candidates[2]!.id, benefit: "Create a note." }], {
-      appRoot: "/apps/notes", configDir: "/apps/notes/.app-launch", iosBundleId: "com.example.notes",
-    })).toThrow("exact argv");
-  });
-
-  test("uses only the exact argv supplied by the human for an integration candidate", () => {
-    const candidates = candidatesFor(files);
-    const selected = scenarioDraftFor(candidates, [{
-      id: candidates[2]!.id,
-      benefit: "Track a task from the app.",
-      argv: ["bun", "test", "integration_test/note_flow_test.dart"],
-    }], { appRoot: "/apps/notes", configDir: "/apps/notes/.app-launch", iosBundleId: "com.example.notes" });
-    expect(selected[0]).toMatchObject({ runner: "scene", steps: [{ run: ["bun", "test", "integration_test/note_flow_test.dart"] }] });
-  });
-
-  test("does not draft a flow for a different iOS app id", () => {
-    const candidates = candidatesFor(files);
-    expect(() => scenarioDraftFor(candidates, [{ id: candidates[0]!.id, benefit: "Save a note." }], {
-      appRoot: "/apps/notes", configDir: "/apps/notes/.app-launch", iosBundleId: "com.other.app",
-    })).toThrow("does not match the configured iOS app");
-  });
-
-  test("scenario drafts pass the existing config validator for any app", () => {
-    const root = mkdtempSync(join(tmpdir(), "als-flow-candidate-"));
-    const configDir = join(root, ".app-launch");
-    mkdirSync(join(root, ".maestro", "flows"), { recursive: true });
-    mkdirSync(configDir);
-    writeFileSync(join(root, ".maestro", "flows", "create.yaml"), "appId: com.example.notes\n---\n- launchApp\n");
-    const candidates = candidatesFor({ e2eFlows: [{ path: ".maestro/flows/create.yaml", appId: "com.example.notes", name: "Create a note" }], e2eTests: [], integrationTests: [] });
-    const scenarios = scenarioDraftFor(candidates, [{ id: candidates[0]!.id, benefit: "Save a note for later." }], {
-      appRoot: root, configDir, iosBundleId: "com.example.notes",
-    });
-    const configPath = join(configDir, "app.yaml");
-    const source = `schemaVersion: 1\napp:\n  name: Orbit Notes\ndemo:\n  ios:\n    bundleId: com.example.notes\n  scenarios:\n${scenarios.map((scenario) => `    - id: ${scenario.id}\n      description: ${scenario.description}\n      benefit: ${scenario.benefit}\n      runner: scene\n      steps:\n        - maestro: ../.maestro/flows/create.yaml\n`).join("")}`;
-    const validated = parseConfig(source, configPath);
-    expect(validated.errors).toEqual([]);
-    expect(validated.config?.demo.scenarios).toHaveLength(1);
-  });
-
-  test("CLI lists candidates and writes a validated sidecar without changing app.yaml", async () => {
-    const root = mkdtempSync(join(tmpdir(), "als-flow-cli-"));
-    const configDir = join(root, ".app-launch");
-    mkdirSync(join(root, ".maestro", "flows"), { recursive: true });
-    mkdirSync(join(root, "integration_test"));
-    mkdirSync(configDir);
-    writeFileSync(join(root, ".maestro", "flows", "add-task.yaml"), "appId: org.example.tasks\nname: Add a task\n---\n- launchApp\n");
-    writeFileSync(join(root, "integration_test", "task_test.dart"), "void main() {}\n");
-    const basePath = join(configDir, "app.yaml");
-    const base = "schemaVersion: 1\napp: { name: Orbit Tasks }\ndemo:\n  ios: { bundleId: org.example.tasks }\n  scenarios:\n    - { id: old, description: Old, benefit: Old flow, runner: command, command: [echo, old] }\n";
-    writeFileSync(basePath, base);
-    const listed = await runFlowCandidates(["list", root]);
-    const candidates = listed.output.candidates as { id: string; kind: string }[];
-    const candidate = candidates.find((item) => item.kind === "maestro");
-    expect(listed.code).toBe(0);
-    expect(candidate?.id).toBeTruthy();
-    const drafted = await runFlowCandidates(["draft", root, "--choose", `${candidate!.id}=Create a task quickly`]);
-    expect(drafted.code).toBe(0);
-    const draftPath = join(configDir, "flow-showcase.draft.yaml");
-    expect((await loadConfig(draftPath)).errors).toEqual([]);
-    expect((await loadConfig(draftPath)).config?.demo.scenarios.map((scenario) => scenario.id)).toEqual([candidate!.id]);
-    expect(await Bun.file(basePath).text()).toBe(base);
-    expect((await runFlowCandidates(["draft", root, "--choose", `${candidate!.id}=Create a task quickly`])).code).toBe(1);
-    const integration = candidates.find((item) => item.kind === "integration")!;
-    const argv = ["bun", "test", "integration_test/task_test.dart"];
-    const integrationPath = join(configDir, "integration.draft.yaml");
-    const runDraft = await runFlowCandidates(["draft", root, "--choose", `${integration.id}=Track a task`, "--run", `${integration.id}=${JSON.stringify(argv)}`, "--output", integrationPath]);
-    expect(runDraft.code).toBe(0);
-    const written = Bun.YAML.parse(await Bun.file(integrationPath).text()) as { demo: { scenarios: { steps: { run: string[] }[] }[] } };
-    expect(written.demo.scenarios[0]?.steps[0]?.run).toEqual(argv);
-  });
-
-  test("finds e2e.com tests; drafts one that films itself and explains one that does not", async () => {
-    const root = mkdtempSync(join(tmpdir(), "als-flow-e2e-"));
-    const configDir = join(root, ".app-launch");
-    const put = (path: string, text: string) => {
-      mkdirSync(join(root, path, ".."), { recursive: true });
-      writeFileSync(join(root, path), text);
-    };
-    put(".app-launch/app.yaml", "schemaVersion: 1\napp: { name: Orbit Tasks }\ndemo:\n  ios: { bundleId: org.example.tasks }\n  scenarios:\n    - { id: old, description: Old, benefit: Old flow, runner: command, command: [echo, old] }\n");
+  test("adds the choices that can film and says what the others need", async () => {
+    const { root, put, config } = app();
+    await init(root);
     put(".app-launch/e2e/e2e.config.ts", "");
     put(".app-launch/e2e/tests/share.e2e.ts", "test('share a list', async ({ app }) => { const film = filming({ app }); });");
-    put("tool/e2e/e2e.config.ts", "");
-    put("e2e/e2e.config.ts", "");
-    put("e2e/package.json", "{}");
-    put("e2e/film.ts", "");
-    put("tool/e2e/tests/01_login.e2e.ts", "test('01_login', { tags: ['base'] }, async () => {});");
-    put("other/loose.e2e.ts", "no project around it");
-    const candidates = (await runFlowCandidates(["list", root])).output.candidates as { id: string; kind: string; source: string; name: string; films?: boolean }[];
-    expect(candidates.map((c) => [c.kind, c.source, c.name, c.films])).toEqual([
-      ["e2e", ".app-launch/e2e/tests/share.e2e.ts", "share a list", true],
-      ["e2e", "tool/e2e/tests/01_login.e2e.ts", "01_login", false],
+    const id = Object.fromEntries((await list(root)).map((c) => [c.source.split("/").at(-1), c.id]));
+    const choose = (name: string, benefit = "Faster: it's \"done\"") => ["--choose", `${id[name]}=${benefit}`];
+    const r = await runFlowCandidates(["add", root, ...choose("add-task.yaml"), ...choose("share.e2e.ts"), ...choose("01_login.e2e.ts"), ...choose("android.yaml"), ...choose("task_test.dart")]);
+    expect(r).toMatchObject({ code: 1, output: { added: ["add-task", "share"] } });
+    const why = Object.fromEntries((r.output.skipped as { id: string; why: string }[]).map((s) => [s.id, s.why]));
+    expect(why[id["01_login.e2e.ts"] as string]).toContain("does not film itself");
+    expect(why[id["android.yaml"] as string]).toContain("org.example.android");
+    expect(why[id["task_test.dart"] as string]).toContain("--run");
+    expect((r.output.notes as string[]).join()).toContain("on camera");
+    const again = await runFlowCandidates(["add", root, ...choose("add-task.yaml"), ...choose("task_test.dart"), "--run", `${id["task_test.dart"]}=["flutter","test","integration_test/task_test.dart"]`]);
+    expect(again).toMatchObject({ code: 0, output: { added: ["add-task-2", "task-test"] } });
+    const { config: loaded, errors } = await loadConfig(config);
+    expect(errors).toEqual([]);
+    expect(loaded?.demo.scenarios).toMatchObject([
+      { id: "add-task", benefit: "Faster: it's \"done\"", scene: { steps: [{ action: "maestro", flow: join(root, ".maestro/flows/add-task.yaml") }] } },
+      { id: "share", e2e: { cwd: join(root, ".app-launch/e2e"), test: "tests/share.e2e.ts" } },
+      { id: "add-task-2" },
+      { id: "task-test", run: { command: ["flutter", "test", "integration_test/task_test.dart"], cwd: root } },
     ]);
-    const [films, plain] = candidates;
-    const refused = await runFlowCandidates(["draft", root, "--choose", `${plain!.id}=Get in`]);
-    expect(refused).toMatchObject({ code: 1 });
-    expect(refused.output.error).toContain("does not film itself");
-    expect((await runFlowCandidates(["draft", root, "--choose", `${films!.id}=Share in a tap`])).code).toBe(0);
-    expect((await runFlowCandidates(["draft", root, "--choose", `${films!.id}=Share`, "--output", join(root, "d.yaml")])).output.error).toContain("next to");
-    const drafted = await loadConfig(join(configDir, "flow-showcase.draft.yaml"));
-    expect(drafted.config?.demo.scenarios[0]).toMatchObject({ runner: "e2e", benefit: "Share in a tap", e2e: { cwd: join(configDir, "e2e"), test: "tests/share.e2e.ts" } });
   });
+
+  test("bad arguments exit 2, a missing app.yaml says to run init", async () => {
+    const { root } = app();
+    for (const args of [[], ["list"], ["list", "/nope"], ["add", root], ["add", root, "--choose", "x"], ["add", root, "--choose", "a=b", "--run", "a=nope"], ["add", root, "--choose", "a=b", "--run", 'c=["x"]']]) {
+      expect([args, (await runFlowCandidates(args)).code]).toEqual([args, 2]);
+    }
+    expect((await runFlowCandidates(["add", root, "--choose", "a=b"])).output.error).toContain("init.ts");
+  });
+});
+
+describe("withScenarios", () => {
+  const one: ScenarioDraft[] = [{ id: "new", description: "d", benefit: "b", runner: "scene", steps: [{ maestro: "f.yaml" }] }];
+  const ids = (text: string) => (Bun.YAML.parse(text) as { demo: { scenarios: { id: string }[] } }).demo.scenarios.map((s) => s.id);
+
+  test("goes after the last scenario and leaves the rest of the file as written", () => {
+    const deep = "demo:\n  scenarios: # chosen\n    - id: a\n      steps:\n        - pause: 1\n\n    # about b\n    - id: b\ncapture: { codec: h264 } # keep\n";
+    expect(ids(withScenarios(deep, one))).toEqual(["a", "b", "new"]);
+    expect(withScenarios(deep, one)).toContain("\ncapture: { codec: h264 } # keep\n");
+    expect(withScenarios(deep, one)).toContain("    # about b\n");
+    expect(ids(withScenarios("demo:\n  scenarios:\n  - id: a\n  ios: { bundleId: x.y }\n", one))).toEqual(["a", "new"]);
+    expect(ids(withScenarios("demo:\n  scenarios: []\n  ios: { bundleId: x.y }\n", one))).toEqual(["new"]);
+    expect(() => withScenarios("demo: { scenarios: [] }\n", one)).toThrow("by hand");
+  });
+});
+
+test("candidate ids do not depend on the order of the files", () => {
+  const files = { e2eFlows: [{ path: "b.yaml" }, { path: "a.yaml" }], e2eTests: [], integrationTests: ["c.dart"] };
+  expect(candidatesFor(files)).toEqual(candidatesFor({ ...files, e2eFlows: [...files.e2eFlows].reverse() }));
 });

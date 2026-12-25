@@ -62,6 +62,11 @@ export function packageName(filmDir: string): string {
   return `${basename(filmDir)}-${new Bun.CryptoHasher("sha256").update(filmDir).digest("hex").slice(0, 8)}`;
 }
 
+/** The line of Cargo.toml that finds assets/stage from a film. */
+export function stageDependency(filmDir: string, stageDir: string): string {
+  return `stage = { path = ${JSON.stringify(relative(filmDir, stageDir))} }`;
+}
+
 /** Cargo.toml of a film. The engine version is pinned by assets/stage; Cargo makes them agree. */
 export function filmCargo(filmDir: string, stageDir: string): string {
   return `[package]
@@ -71,7 +76,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-stage = { path = ${JSON.stringify(relative(filmDir, stageDir))} }
+${stageDependency(filmDir, stageDir)}
 fframes = { version = "=${VERSIONS.fframes}", default-features = false, features = ["cpu_renderer", "compile-time-svgtree", "cli", "h264", "libav-agree-gpl", "3d", "wgpu"] }
 
 [workspace]

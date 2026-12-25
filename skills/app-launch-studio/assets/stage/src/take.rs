@@ -67,6 +67,9 @@ impl Take {
         }
         // Mark names contain hyphens, so the offset is what follows the last sign.
         let known = || {
+            if self.marks.is_empty() && self.taps.is_empty() {
+                return format!("no moment \"{moment}\": this recording has no marks or taps, so use its seconds, such as \"4.2\"");
+            }
             let mut names: Vec<_> = self.marks.keys().cloned().collect();
             names.sort();
             format!("no moment \"{moment}\"; marks: [{}], taps: tap1..tap{}", names.join(", "), self.taps.len())

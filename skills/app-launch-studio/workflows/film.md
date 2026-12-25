@@ -22,8 +22,9 @@ If two apps' films could swap logos, the direction is not done.
 ## Steps
 
 1. **Read** `PRODUCT.md` and `DESIGN.md`, and look at the captures (`marks.png`, a few frames at
-   full size). Respect what they forbid on camera. The FFrames API is documented in its own
-   skill: `npx skills add https://fframes.studio` in the project (ask the owner first).
+   full size). Respect what they forbid on camera. What a film needs of the API is
+   below. The whole of FFrames is documented in its own skill, `npx skills add
+   https://fframes.studio` (ask the owner first).
 2. **Find the one idea** that belongs to this app: something its interface already does that the
    camera, the light or the music can answer. Examples: an expense splits in three, so three
    rows leave the screen; sixteen accent colours are an equaliser, and picking the dark theme
@@ -47,8 +48,49 @@ If two apps' films could swap logos, the direction is not done.
 8. **Approve:** when the owner says yes, `bun scripts/film.ts approve <film-dir> --words "<what
    they said>"`. It stands for that exact video: any other render is a draft again.
 
-After a recapture, the script refuses to render with the old moments. Run `new` again on the same film: it refreshes the recording and its
-moments and leaves `src/` alone.
+After a recapture, the script refuses to render with the old moments. Run `film.ts new
+<production-dir> <name>` again: it refreshes the recordings and their moments and leaves `src/`
+alone.
+
+## The API a film uses
+
+The starter that `new` writes has the media, the encoder and the `Video` trait. Add `use
+stage::{Area, arrive, ramp};` when you need them, and build
+on it with this; the comments in `assets/stage/src/` say more.
+
+```rust
+// Setup, in Film::new. Scene units: the screen is 0.70 wide, centred on the origin, facing +Z.
+let phone = Phone::new(&mut scene, take.height / take.width, PhoneLook { frame: 0x6b6460, roughness: 0.28 });
+let row = take.area("row")?;                          // or Area::px(x0, y0, x1, y1, take.width, take.height)
+let card = phone.card(&mut scene, row, 0.02, 0xffffff); // corner radius in scene units, the paper colour
+let bar = phone.block(&mut scene, row.part(0.0, 0.0, 0.5, 1.0), 0x3355ff);  // side colour
+let path = Path::new(30.0, vec![Shot { at: 0.0, target: phone.point(0.5, 0.4, 0.0), distance: 3.6, azimuth: -20.0, elevation: 5.0, roll: 0.0, blur: 0.0 }]);
+
+// Every frame, at film second t. 0 on the glass; about 0.1 to 0.3 floats.
+let picture = Arc::new(picture);
+phone.show(&mut scene, &picture);
+let up = ramp(t, 3.0, 3.8) - ramp(t, 6.0, 6.8);       // ramp: smooth in and out; arrive: fast, then settles
+card.raise(&mut scene, &picture, 0.18 * up, 1.0 + 0.06 * up);
+
+// Sound, in run(). at, volume 0 to 1, pan -1 to 1; notes are MIDI numbers.
+mix.tap(at, 0.6); mix.kick(at, 0.8); mix.clap(at, 0.4); mix.hat(at, 0.2, 0.3);
+mix.bass(at, 40.0, 0.5, 0.5); mix.pluck(at, 64.0, 0.3, 0.0); mix.pad(at, 52.0, 4.0, 0.2, 0.0);
+mix.add(at, length, volume, pan, |s| (s * 440.0 * std::f32::consts::TAU).sin());  // your own voice
+```
+
+Text and pictures are SVG over the 3D image, inside `fframes::svgr!`, in pixels of the film:
+
+```rust
+<text x="540" y="300" text-anchor="middle" font-family="Orbit Serif" font-weight="600" font-size="92"
+      fill="#15181C" opacity={ramp(t, 0.4, 0.9)}>{"Split it in a second"}</text>
+<image href="icon.png" x="440" y="700" width="200" height="200" />
+```
+
+- Fonts: copy the app's `.ttf` or `.otf` files into the film's `media/`; `font-family` is the name
+  inside the file. Fonts installed on the Mac are not used: text in one draws nothing, and
+  `frame` and `render` warn "No match for ... font-family".
+- Pictures: files in `media/`, by name. `new` puts the store icon there as `icon.png` when
+  `app.icon` is set. The store rounds it: clip it with a radius of about 22 % of its side.
 
 ## Camera and picture
 
@@ -74,7 +116,7 @@ moments and leaves `src/` alone.
       does) and its full store name, long enough to recognise it in a search.
 - [ ] Lines, waves and marks taken from the app's UI stay flat, in its own accent; only the phone,
       its pieces and the camera are 3D, unless the owner asks otherwise.
-- [ ] Loudness near -14 LUFS with music (run the `program` that `render` reports with `audio analyze`, from the film's folder), true peak under -1 dBTP.
+- [ ] With music, loudness near -14 LUFS; with only effects there is no target (run the `program` that `render` reports with `audio analyze`, from the film's folder), true peak under -1 dBTP.
 - [ ] The owner has watched it: stills do not show whether the motion feels right.
 
 ## Limits

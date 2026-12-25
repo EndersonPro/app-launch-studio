@@ -294,7 +294,7 @@
           "additionalProperties": false
         },
         "scenarios": {
-          "description": "Scenario ids must be unique.",
+          "description": "Scenario ids must be unique. Empty until the owner chooses the flows.",
           "type": "array",
           "items": {
             "type": "object",
@@ -707,8 +707,7 @@
                 }
               }
             ]
-          },
-          "minItems": 1
+          }
         }
       },
       "required": [

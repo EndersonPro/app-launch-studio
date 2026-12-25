@@ -1,139 +1,126 @@
 #!/usr/bin/env bun
-/** List discovered demo-flow candidates and write a validated draft from explicit human choices. */
-import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync, constants } from "node:fs";
+/**
+ * flow-candidates: the tests the app already has, and the owner's choices as scenarios.
+ *
+ *   bun scripts/flow-candidates.ts list <app-root | app.yaml>
+ *   bun scripts/flow-candidates.ts add <app-root | app.yaml> --choose <id>=<benefit>... [--run <id>=<JSON argv>]...
+ *
+ * `list` prints Maestro flows, e2e.com tests and integration tests. It runs none of them. `add`
+ * writes the chosen ones at the end of demo.scenarios in app.yaml, and only if the result is
+ * valid; `skipped` says what a choice still needs. Exit 0 when every choice was added, 1
+ * otherwise, 2 on bad arguments.
+ */
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
 import { discover } from "./discover.ts";
-import { candidatesFor, scenarioDraftFor, type FlowSelection } from "./lib/flow-candidates.ts";
-import { configPathFor, loadConfig } from "./lib/config.ts";
+import { configPathFor, loadConfig, parseConfig } from "./lib/config.ts";
+import { candidatesFor, type FlowSelection, type ScenarioDraft, scenarioFor, withScenarios } from "./lib/flow-candidates.ts";
+import { finish } from "./lib/output.ts";
 
 type Result = { code: number; output: Record<string, unknown> };
+class UsageError extends Error {}
 
-function assignment(value: string, label: string): [string, string] {
-  const at = value.indexOf("=");
-  if (at < 1 || at === value.length - 1) throw new Error(`${label} must be <candidate-id>=<value>`);
+const USAGE = "usage: flow-candidates.ts list <app-root|app.yaml> | add <app-root|app.yaml> --choose <id>=<benefit>... [--run <id>=<JSON argv>]...";
+
+function assignment(value: string | undefined, flag: string): [string, string] {
+  const at = value?.indexOf("=") ?? -1;
+  if (!value || at < 1 || at === value.length - 1) throw new UsageError(`${flag} must be <candidate-id>=<value>`);
   return [value.slice(0, at), value.slice(at + 1)];
 }
 
-function usage(): Result {
-  return {
-    code: 2,
-    output: {
-      error: "usage: flow-candidates.ts list <app-root> | draft <app-root> [--choose <id>=<benefit>]... [--run <id>=<JSON argv array>]... [--config <app.yaml>] [--output <file next to app.yaml>]",
-    },
-  };
-}
-
-function parseDraftArgs(args: string[]): { root: string; output?: string; config?: string; selections: FlowSelection[] } {
-  const root = args[0];
-  if (!root) throw new Error("draft needs an app root");
-  const benefits = new Map<string, string>();
+function parseSelections(args: string[]): FlowSelection[] {
+  const chosen = new Map<string, FlowSelection>();
   const commands = new Map<string, string[]>();
-  let output: string | undefined;
-  let config: string | undefined;
-  for (let i = 1; i < args.length; i++) {
-    const flag = args[i];
-    const value = args[++i];
-    if (!value) throw new Error(`${flag} needs a value`);
-    if (flag === "--choose") {
-      const [id, benefit] = assignment(value, "--choose");
-      if (benefits.has(id)) throw new Error(`candidate selected more than once: ${id}`);
-      benefits.set(id, benefit);
-    } else if (flag === "--run") {
-      const [id, rawArgv] = assignment(value, "--run");
-      if (commands.has(id)) throw new Error(`argv supplied more than once: ${id}`);
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i] as string;
+    if (flag !== "--choose" && flag !== "--run") throw new UsageError(`unknown option ${flag}`);
+    const [id, value] = assignment(args[i + 1], flag);
+    if ((flag === "--choose" ? chosen : commands).has(id)) throw new UsageError(`${flag} names ${id} twice`);
+    if (flag === "--choose") chosen.set(id, { id, benefit: value });
+    else {
       let argv: unknown;
-      try { argv = JSON.parse(rawArgv); } catch { throw new Error(`--run for ${id} must contain a JSON string array`); }
-      if (!Array.isArray(argv) || argv.some((arg) => typeof arg !== "string" || !arg.trim())) {
-        throw new Error(`--run for ${id} must contain a non-empty JSON string array`);
+      try {
+        argv = JSON.parse(value);
+      } catch {
+        argv = null;
       }
+      if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || !a)) throw new UsageError(`--run for ${id} must be a JSON array of strings`);
       commands.set(id, argv as string[]);
-    } else if (flag === "--output") {
-      if (output) throw new Error("--output may be supplied only once");
-      output = value;
-    } else if (flag === "--config") {
-      config = value;
-    } else {
-      throw new Error(`unknown option: ${flag}`);
     }
   }
-  const selections = [...benefits].map(([id, benefit]) => {
-    const argv = commands.get(id);
-    return argv ? { id, benefit, argv } : { id, benefit };
-  });
-  for (const id of commands.keys()) if (!benefits.has(id)) throw new Error(`--run needs a matching --choose for ${id}`);
-  return { root, ...(output ? { output } : {}), ...(config ? { config } : {}), selections };
-}
-
-async function list(root: string): Promise<Result> {
-  const discovery = await discover(root);
-  const candidates = candidatesFor(discovery.files);
-  return {
-    code: 0,
-    output: {
-      ok: true,
-      root: discovery.root,
-      candidates,
-      note: "Choose candidates by id and write a visible benefit in your own words. Discovery does not execute project tests or decide which feature is valuable.",
-    },
-  };
-}
-
-async function draft(args: string[]): Promise<Result> {
-  const parsed = parseDraftArgs(args);
-  const discovery = await discover(parsed.root);
-  const candidates = candidatesFor(discovery.files);
-  const basePath = parsed.config ? resolve(parsed.config) : configPathFor(discovery.root);
-  const base = await loadConfig(basePath);
-  if (!base.config) throw new Error(`base app.yaml does not validate: ${base.errors.map((e) => `${e.path} ${e.message}`).join("; ")}`);
-  const config = base.config;
-  const outputPath = resolve(dirname(basePath), parsed.output ?? "flow-showcase.draft.yaml");
-  // Every relative path in the file is read from its folder.
-  if (dirname(outputPath) !== dirname(basePath)) throw new Error(`the draft must be next to ${basePath}: its paths are relative to that folder`);
-  if (outputPath === resolve(basePath)) throw new Error("draft output must not replace the base app.yaml");
-  if (existsSync(outputPath)) throw new Error(`refusing to overwrite existing draft: ${outputPath}`);
-
-  const scenarios = scenarioDraftFor(candidates, parsed.selections, {
-    appRoot: discovery.root,
-    configDir: dirname(outputPath),
-    iosBundleId: config.demo.ios.bundleId,
-  });
-  const raw = Bun.YAML.parse(readFileSync(basePath, "utf8")) as Record<string, unknown>;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !raw.demo || typeof raw.demo !== "object") {
-    throw new Error("base app.yaml has no usable demo section");
+  if (chosen.size === 0) throw new UsageError("add needs at least one --choose <id>=<benefit>");
+  for (const [id, argv] of commands) {
+    const selection = chosen.get(id);
+    if (!selection) throw new UsageError(`--run needs a --choose for ${id}`);
+    selection.argv = argv;
   }
-  (raw.demo as Record<string, unknown>).scenarios = scenarios;
-  const contents = `${JSON.stringify(raw, null, 2)}\n`;
-  const tempPath = join(dirname(outputPath), `.flow-showcase-${randomUUID()}.yaml`);
-  writeFileSync(tempPath, contents, { flag: "wx" });
-  try {
-    const validated = await loadConfig(tempPath);
-    if (!validated.config || validated.errors.length) {
-      throw new Error(`generated draft did not validate: ${validated.errors.map((e) => `${e.path} ${e.message}`).join("; ")}`);
+  return [...chosen.values()];
+}
+
+/** The app a target names: its folder, or the app.yaml that points at it. */
+async function locate(target: string): Promise<{ root: string; configPath: string }> {
+  const path = resolve(target);
+  if (!existsSync(path)) throw new UsageError(`not found: ${path}`);
+  if (statSync(path).isDirectory()) return { root: path, configPath: configPathFor(path) };
+  const { config, errors } = await loadConfig(path);
+  if (!config) throw new Error(`app.yaml is not valid: ${errors.map((e) => `${e.path} ${e.message}`).join("; ")}`);
+  return { root: config.app.root, configPath: path };
+}
+
+async function add(target: string, args: string[]): Promise<Result> {
+  const selections = parseSelections(args);
+  const { root, configPath } = await locate(target);
+  if (!existsSync(configPath)) throw new Error(`no app.yaml at ${configPath}: run init.ts first`);
+  const { config, errors } = await loadConfig(configPath);
+  if (!config) throw new Error(`app.yaml is not valid: ${errors.map((e) => `${e.path} ${e.message}`).join("; ")}`);
+  const candidates = new Map(candidatesFor((await discover(root)).files).map((c) => [c.id, c]));
+  const before = config.demo.scenarios.map((s) => s.id);
+  const added: ScenarioDraft[] = [];
+  const skipped: { id: string; why: string }[] = [];
+  const notes: string[] = [];
+  for (const selection of selections) {
+    const candidate = candidates.get(selection.id);
+    if (!candidate) {
+      skipped.push({ id: selection.id, why: "no such candidate: see list" });
+      continue;
     }
-    copyFileSync(tempPath, outputPath, constants.COPYFILE_EXCL);
-    return {
-      code: 0,
-      output: { ok: true, draftPath: outputPath, scenarioIds: scenarios.map((scenario) => scenario.id), validation: { ok: true, warnings: validated.warnings } },
-    };
-  } finally {
-    rmSync(tempPath, { force: true });
+    const made = scenarioFor(candidate, selection, { appRoot: root, configDir: dirname(configPath), iosBundleId: config.demo.ios.bundleId, taken: [...before, ...added.map((s) => s.id)] });
+    if ("skipped" in made) {
+      skipped.push({ id: selection.id, why: made.skipped });
+      continue;
+    }
+    added.push(made.scenario);
+    if (candidate.kind === "maestro" && /^\s*-\s*(launchApp|clearState)\b/m.test(readFileSync(join(root, candidate.source), "utf8"))) {
+      notes.push(`${made.scenario.id}: the flow opens the app itself, on camera. For a clean start, move that part and the login to demo.reset (workflows/onboard.md)`);
+    }
   }
+  if (added.length > 0) {
+    const text = withScenarios(readFileSync(configPath, "utf8"), added);
+    const check = parseConfig(text, configPath);
+    const ids = check.config?.demo.scenarios.map((s) => s.id).join() ?? "";
+    if (ids !== [...before, ...added.map((s) => s.id)].join()) {
+      throw new Error(`app.yaml was not changed: the result would not be valid${check.errors.length ? `: ${check.errors.map((e) => `${e.path} ${e.message}`).join("; ")}` : ""}`);
+    }
+    await Bun.write(configPath, text);
+  }
+  return { code: skipped.length === 0 ? 0 : 1, output: { ok: skipped.length === 0, config: configPath, added: added.map((s) => s.id), skipped, notes } };
 }
 
 export async function runFlowCandidates(args: string[]): Promise<Result> {
   try {
-    const [command, ...rest] = args;
-    if (command === "list" && rest.length === 1) return await list(rest[0]!);
-    if (command === "draft") return await draft(rest);
-    return usage();
+    const [command, target, ...rest] = args;
+    if (command === "list" && target && rest.length === 0) {
+      const { root } = await locate(target);
+      return { code: 0, output: { ok: true, root, candidates: candidatesFor((await discover(root)).files) } };
+    }
+    if (command === "add" && target) return await add(target, rest);
+    throw new UsageError(USAGE);
   } catch (error) {
-    return { code: 1, output: { ok: false, error: error instanceof Error ? error.message : String(error) } };
+    return { code: error instanceof UsageError ? 2 : 1, output: { ok: false, error: (error as Error).message } };
   }
 }
 
 if (import.meta.main) {
   const result = await runFlowCandidates(process.argv.slice(2));
-  console.log(JSON.stringify(result.output, null, 2));
-  process.exitCode = result.code;
+  await finish(result.output, result.code);
 }

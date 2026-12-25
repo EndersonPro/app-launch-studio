@@ -14,8 +14,8 @@ The demo tests live in a project of their own next to `app.yaml`, so the app's r
 not touched:
 
 ```sh
-cp -R <skill>/assets/e2e <app>/.app-launch/e2e
-cd <app>/.app-launch/e2e && npm install
+cp -R assets/e2e <app-root>/.app-launch/e2e      # from the skill's folder
+cd <app-root>/.app-launch/e2e && npm install
 ```
 
 An app that already has an e2e.com project can keep its demo tests there instead (the owner

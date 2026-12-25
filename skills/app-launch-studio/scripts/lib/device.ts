@@ -10,7 +10,7 @@
 import { closeSync, existsSync, linkSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { run, type Started, start } from "./run.ts";
+import { compareVersions, run, type Started, start } from "./run.ts";
 
 export interface SimDevice {
   udid: string;
@@ -27,8 +27,8 @@ export function parseDevices(json: string): SimDevice[] {
 }
 
 /**
- * Picks the simulator: `wanted` as a UDID or a name (booted ones first), else the only
- * booted simulator. Throws with a clear message otherwise.
+ * Picks the simulator: `wanted` as a UDID or a name (booted ones first), else the only booted
+ * one, else (none booted) the newest iPhone. Throws with a clear message otherwise.
  */
 export function pickDevice(devices: SimDevice[], wanted?: string): SimDevice {
   if (wanted) {
@@ -39,8 +39,28 @@ export function pickDevice(devices: SimDevice[], wanted?: string): SimDevice {
     throw new Error(`no simulator named or with UDID "${wanted}"`);
   }
   const booted = devices.filter((d) => d.state === "Booted");
+  // Nothing running: the newest iPhone there is, which capture then boots.
+  if (booted.length === 0) {
+    const newest = devices.filter((d) => /^iPhone \d/.test(d.name)).sort((a, b) => compareVersions(runtimeVersion(b), runtimeVersion(a)) || iphoneRank(b.name) - iphoneRank(a.name))[0];
+    if (newest) return newest;
+  }
   if (booted.length === 1 && booted[0]) return booted[0];
-  throw new Error(booted.length === 0 ? "no simulator is booted; boot one or set demo.ios.device" : `${booted.length} simulators are booted; set demo.ios.device to pick one`);
+  throw new Error(booted.length === 0 ? "there is no iPhone simulator: create one in Xcode, or set demo.ios.device" : `${booted.length} simulators are booted; set demo.ios.device to pick one`);
+}
+
+function runtimeVersion(d: SimDevice): string {
+  return /iOS-([\d-]+)$/.exec(d.runtime)?.[1]?.replaceAll("-", ".") ?? "0";
+}
+
+/** iPhone 17 Pro over iPhone 17 over iPhone 16 Pro; the Max is too tall to be the default. */
+function iphoneRank(name: string): number {
+  return Number(/^iPhone (\d+)/.exec(name)?.[1] ?? 0) * 10 + (/ Pro$/.test(name) ? 2 : / Pro Max$/.test(name) ? 1 : 0);
+}
+
+/** Boots a simulator and waits until it can run apps. */
+export async function bootDevice(udid: string): Promise<void> {
+  const r = await run(["xcrun", "simctl", "bootstatus", udid, "-b"], { timeoutMs: 300_000 });
+  if (r.code !== 0) throw new Error(`could not boot the simulator ${udid}: ${r.timedOut ? "it took over 5 minutes" : (r.stderr || r.stdout).trim().slice(-300)}`);
 }
 
 export async function listDevices(): Promise<SimDevice[]> {
@@ -151,8 +171,12 @@ export function agentDeviceRecorder(prefix: readonly string[], udid: string, bun
       await ad(["settings", "appearance", mode]);
     },
     async isVisible(selector) {
-      const r = await run([...cmd, "is", "visible", selector], { timeoutMs: 60_000 });
-      return visibilityFrom(r);
+      const look = async () => visibilityFrom(await run([...cmd, "is", "visible", selector], { timeoutMs: 60_000 }));
+      const seen = await look();
+      if (seen !== undefined) return seen;
+      // It answers only about an app it has opened; opening brings it forward as it is.
+      const opened = await run([...cmd, "open", bundleId], { timeoutMs: 120_000 });
+      return opened.code === 0 ? look() : undefined;
     },
   };
 }
@@ -164,6 +188,8 @@ export function agentDeviceRecorder(prefix: readonly string[], udid: string, bun
 export function visibilityFrom(r: { code: number | null; stdout: string; stderr: string; timedOut: boolean; error?: string }): boolean | undefined {
   if (r.code === 0) return true;
   if (r.error || r.timedOut || r.code === null) return undefined;
+  // More than one match is still on screen.
+  if (/AMBIGUOUS_MATCH/.test(`${r.stderr}\n${r.stdout}`)) return true;
   return /Selector did not match|is not visible|not satisfied/i.test(`${r.stderr}\n${r.stdout}`) ? false : undefined;
 }
 

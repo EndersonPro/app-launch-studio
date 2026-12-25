@@ -20,7 +20,8 @@ It prints one JSON report and usually finishes in well under 2 s (about 0.1 s on
 | `1` | At least one required check is `fail`. |
 | `2` | Bad arguments. |
 
-Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and an optional
+`install` holds the commands that fix every required check that fails, ready to show the
+developer. Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and an optional
 `hint`.
 
 ## Reading the report
@@ -28,10 +29,9 @@ Each check has `id`, `status` (`ok` | `warn` | `fail`), `required`, `detail` and
 - **Required** checks are `bun`, `ffmpeg`, `ffprobe`, `rust`, `film-libraries`, `xcode`,
   `ios-simulator`, `disk`, and `app` when `--app` is given. Fix any that fail before
   you go on.
-- `agent-device` is optional unless the app uses scenes (`runner: scene`) or the agent-device
-  recorder; then the copy app.yaml names in `capture.agentDevice` must run (`app-agent-device`).
-  Otherwise it is optional. Without it, scenarios still run through their own
-  commands, but you cannot explore the app or check scenario end states with it.
+- `agent-device` is required only for scenes that tap or type (`runner: scene`) and for the
+  agent-device recorder. The copy `app.yaml` names in `capture.agentDevice` must then run
+  (`app-agent-device`).
 - `node` is only for e2e.com demo tests ([e2e](e2e.md)).
 - `paid-provider-keys`: a dotenv file with HeyGen or Gemini keys sits where tools may load
   it on their own. Tell the developer, and do not render from that directory.

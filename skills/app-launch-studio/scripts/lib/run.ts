@@ -4,7 +4,8 @@
  *
  * Every command runs in its own process group. When the command exits, whatever it left
  * running in that group is stopped too: a step must finish its work, not leave daemons
- * behind. When this process is interrupted, live groups are stopped before it exits.
+ * behind. When this process is interrupted, what onInterrupt registered is undone and live
+ * groups are stopped before it exits.
  */
 import { toolEnv } from "./env.ts";
 
@@ -31,6 +32,20 @@ const KILL_ESCALATION_MS = 1000;
 
 const liveGroups = new Set<number>();
 let handlersInstalled = false;
+const cleanups = new Set<() => Promise<void>>();
+let interrupted = false;
+/** The most an interrupted run waits for its cleanups. */
+const CLEANUP_MS = 20_000;
+
+/**
+ * Something that must be undone if this process is interrupted (a recording running inside a
+ * daemon, a session holding the simulator). Returns how to forget it once it is done.
+ */
+export function onInterrupt(cleanup: () => Promise<void>): () => void {
+  installCleanupHandlers();
+  cleanups.add(cleanup);
+  return () => void cleanups.delete(cleanup);
+}
 
 function installCleanupHandlers(): void {
   if (handlersInstalled) return;
@@ -40,8 +55,18 @@ function installCleanupHandlers(): void {
   });
   for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]] as const) {
     process.on(signal, () => {
-      for (const pid of liveGroups) killGroup(pid, "SIGTERM");
-      process.exit(code);
+      const leave = () => {
+        for (const pid of liveGroups) killGroup(pid, "SIGTERM");
+        process.exit(code);
+      };
+      // A second signal does not wait.
+      if (interrupted || cleanups.size === 0) return leave();
+      interrupted = true;
+      setTimeout(leave, CLEANUP_MS);
+      // Newest first: a recording ends before the session it runs in.
+      void (async () => {
+        for (const cleanup of [...cleanups].reverse()) await cleanup().catch(() => {});
+      })().then(leave);
     });
   }
 }
@@ -265,6 +290,8 @@ export function meaningfulTail(text: string, n: number): string {
     .filter((l) => !/^\s*[│┃║╭╮╰╯┏┓┗┛╔╗╚╝]/.test(l))
     .map((l) => l.replace(/[─━═]/g, "").trim())
     .filter((l) => /[\p{L}\p{N}]/u.test(l))
+    // Said on stdout and again on stderr: once is enough.
+    .filter((l, i, all) => all.lastIndexOf(l) === i)
     .map((l) => (l.length > MAX_LINE ? `${l.slice(0, MAX_LINE)}…` : l));
   const tail = lines.slice(-n);
   const failure = lines.findLast((l) => FAILURE_LINE.test(l) && !NOT_FAILURE.test(l));

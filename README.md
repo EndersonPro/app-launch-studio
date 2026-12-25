@@ -27,30 +27,30 @@ Every frame of the app is a real recording. The skill does not mock up UI or inv
 6. **Approve.** The film is a draft until the owner approves it. The approval stands for that
    exact video.
 
-## Requirements
-
-- macOS with Xcode and an iOS Simulator runtime
-- [Bun](https://bun.sh) 1.4.5 or later
-- [Rust](https://rustup.rs) 1.88 or later, FFmpeg, and the libraries FFrames links:
-  `brew install ffmpeg pkg-config x264 x265 opus nasm ninja`
-- Depending on how you film: Node 22.22.3 or later (e2e.com), agent-device, Maestro
-
-The first film takes a few minutes to compile the engine; after that a render takes seconds.
-Portrait (9:16) is the format that has been proven. Android is not supported yet.
-
-Run `bun skills/app-launch-studio/scripts/doctor.ts --app <your-app>` to see what is missing.
-
 ## Install
 
-Copy or link `skills/app-launch-studio` into a skills folder your agent reads, for example:
+In your app's folder:
 
 ```sh
-git clone https://github.com/EndersonPro/app-launch-studio.git
-ln -s "$PWD/app-launch-studio/skills/app-launch-studio" ~/.claude/skills/app-launch-studio
+npx skills add EndersonPro/app-launch-studio
 ```
 
-Then ask your agent for a launch video of your app. Start with `SKILL.md`: it routes to the
-workflow guides in `workflows/`.
+Then ask your agent: *"make a launch video of this app"*. It starts by checking the machine and
+gives you one command for whatever is missing.
+
+It needs a Mac with Xcode and an iOS Simulator runtime, plus:
+
+```sh
+brew install oven-sh/bun/bun ffmpeg pkg-config x264
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y   # Rust 1.88 or later
+```
+
+Only for some ways of filming: Node 22.22.3 or later (e2e.com tests), agent-device (typed scenes),
+Maestro (Maestro flows).
+
+The first film compiles the engine, which takes a minute or two and needs a connection; after
+that a render takes seconds. Portrait (9:16) is the format that has been proven. Android is not
+supported yet.
 
 ## Ground rules
 
@@ -66,9 +66,13 @@ workflow guides in `workflows/`.
 ## Development
 
 ```sh
+git clone https://github.com/EndersonPro/app-launch-studio.git && cd app-launch-studio
 bun install
 bun run check   # typecheck, unit tests, integration tests (needs FFmpeg)
 ```
+
+To use your working copy as the skill, link `skills/app-launch-studio` into your agent's skills
+folder (`~/.claude/skills/` for Claude Code).
 
 ## License
 

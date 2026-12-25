@@ -7,8 +7,10 @@ import {
   demoModeCheck,
   archWarning,
   bundleIdsFromPbxproj,
+  type Check,
   detectFramework,
   doctor,
+  installSteps,
   paidKeysInDotenv,
   parseArgs,
   parseBootedDevices,
@@ -135,6 +137,20 @@ describe("doctor", () => {
     const check = report.checks.find((c) => c.id === "app-config");
     expect(check?.status).toBe("warn");
     expect(check?.detail).toContain("$.app.name: is required");
+  });
+
+  test("a native app at the repo root has its bundle id found", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "als-native-"));
+    mkdirSync(join(dir, "MyApp.xcodeproj"));
+    writeFileSync(join(dir, "MyApp.xcodeproj", "project.pbxproj"), "PRODUCT_BUNDLE_IDENTIFIER = dev.example.native;\n");
+    const report = await doctor({ appRoot: dir, cwd: dir });
+    expect(report.checks.find((c) => c.id === "app-bundle-id")?.detail).toContain("dev.example.native");
+  });
+
+  test("what to install comes as one brew command and the rest", () => {
+    const failing = (id: string, over: Partial<Check>): Check => ({ id, status: "fail", required: true, detail: "", ...over });
+    expect(installSteps([failing("ffmpeg", { brew: ["ffmpeg"] }), failing("ffprobe", { brew: ["ffmpeg"] }), failing("film-libraries", { brew: ["pkg-config", "x264"] }), failing("rust", { hint: "install rust" }), failing("node", { required: false, hint: "no" })])).toEqual(["brew install ffmpeg pkg-config x264", "install rust"]);
+    expect(installSteps([])).toEqual([]);
   });
 
   test("the CLI exits 0 on a healthy machine and answers in under 2 s", async () => {

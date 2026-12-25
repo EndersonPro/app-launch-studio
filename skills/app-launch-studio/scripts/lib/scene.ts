@@ -74,6 +74,13 @@ export interface SceneResult {
   stderr: string;
 }
 
+const WITHOUT_AGENT_DEVICE = new Set<StepAction>(["maestro", "run", "pause"]);
+
+/** True when a step of the scene goes through agent-device. */
+export function needsAgentDevice(scene: SceneSpec | undefined): boolean {
+  return scene?.steps.some((s) => !WITHOUT_AGENT_DEVICE.has(s.action)) ?? false;
+}
+
 /** Headroom over a step's own work: agent-device round trips, Maestro's driver start-up. */
 const STEP_SLACK_MS = 30_000;
 /** agent-device's client waits this long beyond a replay's work budget. */

@@ -3,13 +3,12 @@
  * Run with `bun run test:integration` (not part of the fast unit suite).
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cacheKey, capture, type CaptureDeps, type CaptureEvent, type CaptureManifest, parseArgs } from "../../skills/app-launch-studio/scripts/capture.ts";
-import { parseConfig } from "../../skills/app-launch-studio/scripts/lib/config.ts";
-import { lockDevice, parseDevices, pickDevice, type Recorder, type SimDevice, simctlRecorder, visibilityFrom } from "../../skills/app-launch-studio/scripts/lib/device.ts";
-import { activeWindow, parseProbe, parseShowinfoTimes, probe } from "../../skills/app-launch-studio/scripts/lib/media.ts";
+import { capture, type CaptureDeps, type CaptureEvent, type CaptureManifest, parseArgs } from "../../skills/app-launch-studio/scripts/capture.ts";
+import { type Recorder, type SimDevice, simctlRecorder } from "../../skills/app-launch-studio/scripts/lib/device.ts";
+import { probe } from "../../skills/app-launch-studio/scripts/lib/media.ts";
 import { run } from "../../skills/app-launch-studio/scripts/lib/run.ts";
 
 const hasFfmpeg = Bun.which("ffmpeg") !== null && Bun.which("ffprobe") !== null;
@@ -168,6 +167,56 @@ describe.skipIf(!hasFfmpeg)("capture with a fake simctl recorder", () => {
     expect(copied.sizeBytes).toBe(original.sizeBytes);
   });
 
+  test("a recording inside the folder a capture rewrites is refused, not deleted", async () => {
+    const { configPath, captures } = project("    - { id: demo, description: d, benefit: b, runner: import, file: captures/demo/raw.mp4 }\n");
+    mkdirSync(join(captures, "demo"), { recursive: true });
+    writeFileSync(join(captures, "demo", "raw.mp4"), readFileSync(fixture));
+    const summary = await capture({ configPath }, deps());
+    expect(summary.results[0]).toMatchObject({ status: "failed" });
+    expect(summary.results[0]?.error).toContain("move the recording somewhere else");
+    expect(existsSync(join(captures, "demo", "raw.mp4"))).toBe(true);
+  });
+
+  test("a simulator that is off is booted; an app without scenarios says what to do", async () => {
+    const { configPath } = project(quick("true"));
+    const booted: string[] = [];
+    const off = { listDevices: async () => [{ ...device, state: "Shutdown" }] };
+    expect((await capture({ configPath }, deps({ ...off, boot: async (d) => void booted.push(d.udid) }))).ok).toBe(true);
+    expect(booted).toEqual(["FAKE-UDID"]);
+    expect((await capture({ configPath: project("").configPath.replace("app.yaml", "none.yaml") }, deps())).error).toContain("init.ts");
+    const empty = project("");
+    writeFileSync(empty.configPath, readFileSync(empty.configPath, "utf8").replace("scenarios:", "scenarios: []"));
+    expect((await capture({ configPath: empty.configPath }, deps())).error).toContain("no scenarios yet");
+  });
+
+  test("arguments of a command never reach events.json", async () => {
+    const { configPath, captures } = project(quick("true hunter2"));
+    expect((await capture({ configPath }, deps())).ok).toBe(true);
+    const events = readFileSync(join(captures, "demo", "events.json"), "utf8");
+    expect(events).toContain("sh (2 args)");
+    expect(events).not.toContain("hunter2");
+  });
+
+  test("interrupted, it stops what a daemon is recording and leaves no partial file", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "als-int-"));
+    const log = join(dir, "calls.log");
+    const ad = join(dir, "agent-device");
+    writeFileSync(ad, `#!/bin/sh\necho "$*" >> "${log}"\ncase "$*" in *"record start"*) echo partial > "$3";; esac\nexit 0\n`);
+    chmodSync(ad, 0o755);
+    const lib = join(import.meta.dir, "../../skills/app-launch-studio/scripts");
+    const { configPath, captures } = project(quick("sleep 30"));
+    writeFileSync(join(dir, "main.ts"), `import { capture } from "${lib}/capture.ts";\nimport { agentDeviceRecorder } from "${lib}/lib/device.ts";\nawait capture({ configPath: ${JSON.stringify(configPath)} }, { listDevices: async () => [${JSON.stringify(device)}], recorder: () => agentDeviceRecorder([${JSON.stringify(ad)}], "FAKE-UDID", "dev.test.app"), verifier: () => undefined });\n`);
+    const proc = Bun.spawn(["bun", join(dir, "main.ts")], { stdout: "ignore", stderr: "ignore" });
+    const partial = join(captures, "demo", "raw.partial.mp4");
+    for (let i = 0; i < 100 && !existsSync(partial); i++) await Bun.sleep(50);
+    expect(existsSync(partial)).toBe(true);
+    await Bun.sleep(300);
+    proc.kill("SIGINT");
+    expect(await proc.exited).toBe(130);
+    expect(readFileSync(log, "utf8")).toContain("record stop");
+    expect(existsSync(partial)).toBe(false);
+  });
+
   test("a recorder that never starts fails the scenario with its output", async () => {
     const broken = join(work, "broken-xcrun");
     writeFileSync(broken, "#!/bin/sh\necho 'device not booted' >&2\nexit 1\n");
@@ -225,7 +274,9 @@ describe.skipIf(!hasFfmpeg)("scene scenarios", () => {
     const summary = await capture({ configPath }, deps());
     expect(summary).toMatchObject({ ok: true, results: [{ id: "demo", status: "ok" }] });
     const calls = (await Bun.file(ad.log).text()).trim().split("\n");
-    expect(calls).toEqual(["--udid|FAKE-UDID|type|Taxi al aeropuerto|", '--udid|FAKE-UDID|press|id="send"|', "--udid|FAKE-UDID|wait|text|Listo|500|"]);
+    // One named session for every call, whatever folder each runs in, and closed at the end.
+    const flags = "--udid|FAKE-UDID|--session|app-launch-FAKE-UDID|";
+    expect(calls).toEqual(["open|dev.test.app|", "type|Taxi al aeropuerto|", 'press|id="send"|', "wait|text|Listo|500|", "close|"].map((c) => flags + c));
     const manifest = (await Bun.file(join(captures, "demo", "manifest.json")).json()) as CaptureManifest;
     expect(manifest).toMatchObject({ status: "ok", runner: "scene", command: { exitCode: 0 } });
     const events = (await Bun.file(join(captures, "demo", "events.json")).json()) as CaptureEvent[];
@@ -249,7 +300,7 @@ describe.skipIf(!hasFfmpeg)("scene scenarios", () => {
     expect(summary.ok).toBe(false);
     expect(summary.results[0]?.error).toContain('step 1 (tap id="missing") failed, exit 1: Selector did not match');
     expect(existsSync(join(captures, "demo", "raw.mp4"))).toBe(false);
-    expect((await Bun.file(ad.log).text()).trim().split("\n").length).toBe(1);
+    expect((await Bun.file(ad.log).text()).trim().split("\n").length).toBe(3); // open, the step that failed, close
   });
 
   test("run and replay steps: a real script in the app root with the scenario env, a replay through agent-device", async () => {
@@ -264,13 +315,14 @@ describe.skipIf(!hasFfmpeg)("scene scenarios", () => {
     writeFileSync(join(p.root, "scripts", "open.sh"), 'echo "$DEMO_GREETING" > ran.txt\n');
     mkdirSync(join(p.root, ".app-launch", "flows"));
     writeFileSync(join(p.root, ".app-launch", "flows", "open.ad"), "open dev.test.app\n");
-    writeFileSync(p.configPath, `${readFileSync(p.configPath, "utf8")}capture: { agentDevice: ["${ad.bin}"] }\n`);
+    writeFileSync(p.configPath, `${readFileSync(p.configPath, "utf8")}capture: { agentDevice: ["${ad.bin}", "--session", "mine"] }\n`);
     const summary = await capture({ configPath: p.configPath }, deps());
     expect(summary).toMatchObject({ ok: true, results: [{ status: "ok" }] });
     expect(readFileSync(join(p.root, "ran.txt"), "utf8").trim()).toBe("hola");
     const calls = (await Bun.file(ad.log).text()).trim().split("\n");
-    expect(calls[0]).toMatch(new RegExp(`^replay\\|${join(p.root, ".app-launch", "flows", "open.ad").replaceAll("/", "\\/")}\\|--keep-session\\|--timeout\\|\\d+\\|$`));
-    expect(calls[1]).toBe("type|hola|");
+    expect(calls[1]).toMatch(new RegExp(`^--session\\|mine\\|replay\\|${join(p.root, ".app-launch", "flows", "open.ad").replaceAll("/", "\\/")}\\|--keep-session\\|--timeout\\|\\d+\\|$`));
+    expect(calls[2]).toBe("--session|mine|type|hola|");
+    expect(calls).toHaveLength(3); // a session app.yaml names is not ours to close
     // Editing the script the run step names records again.
     expect((await capture({ configPath: p.configPath }, deps())).results[0]?.status).toBe("cached");
     writeFileSync(join(p.root, "scripts", "open.sh"), 'echo "$DEMO_GREETING!" > ran.txt\n');

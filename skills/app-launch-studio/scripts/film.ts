@@ -3,7 +3,7 @@
  * film: 3D launch films with FFrames. Each film is a small Rust crate the art director writes
  * for one app, on top of assets/stage.
  *
- *   bun scripts/film.ts new <production-dir> <name> --scenario <id>...
+ *   bun scripts/film.ts new <production-dir> <name> [--scenario <id>]...
  *   bun scripts/film.ts strip <film-dir> [range] [-n <cells>]
  *   bun scripts/film.ts frame <film-dir> <times>
  *   bun scripts/film.ts render <film-dir>
@@ -11,19 +11,19 @@
  *   bun scripts/film.ts status <film-dir>
  *
  * `new` writes films/<name>/ in the production (.app-launch/productions/<id>, made if missing): Cargo.toml, a bare src/main.rs, media/ (each
- * scenario's recording) and takes/ (its moments). On a film that exists it only refreshes those
- * two (after a recapture); it never touches src/. `strip` and `frame` write stills to out/ for
+ * scenario's recording, and the store icon as icon.png) and takes/ (its moments). On a film that
+ * exists it only refreshes those two (after a recapture); it never touches src/. `strip` and `frame` write stills to out/ for
  * review. `render` writes out/<name>.mp4 and out/<name>.png (contact sheet) and runs QA.
  *
  * A film is a draft until its owner approves it: `approve` writes their words and the video's
  * hash to approval.json, so a film rendered differently afterwards is a draft again. Exit 0 when it worked and QA
  * passed, 1 otherwise, 2 on bad arguments.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { loadConfig } from "./lib/config.ts";
-import { FILM_NAME, filmCargo, frameTimes, packageName, parseRendered, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
+import { FILM_NAME, filmCargo, frameTimes, packageName, parseRendered, stageDependency, type SourceStamp, takeFile, type TakeFile } from "./lib/film.ts";
 import { finish } from "./lib/output.ts";
 import { qa } from "./lib/qa.ts";
 import { contactSheet } from "./lib/stills.ts";
@@ -39,7 +39,6 @@ class UsageError extends Error {}
 
 async function newFilm(productionDir: string, name: string, scenarios: string[]): Promise<unknown> {
   if (!FILM_NAME.test(name)) throw new UsageError(`"${name}" is not a film name: use lowercase words joined by hyphens`);
-  if (scenarios.length === 0) throw new UsageError("name at least one --scenario");
   const appYaml = resolve(productionDir, "..", "..", "app.yaml");
   if (!existsSync(appYaml)) throw new UsageError(`no app.yaml at ${appYaml}: a production folder is .app-launch/productions/<id>`);
   const loaded = await loadConfig(appYaml);
@@ -50,8 +49,10 @@ async function newFilm(productionDir: string, name: string, scenarios: string[])
   mkdirSync(productionDir, { recursive: true });
   const dir = join(realpathSync(productionDir), "films", name);
   const media = join(dir, "media");
-  // A film that exists refreshes every recording it uses, not only the ones named now.
-  for (const id of takeIds(dir)) if (!scenarios.includes(id)) scenarios.push(id);
+  // A film that exists refreshes every recording it uses, not only the ones named now. One whose
+  // scenario is gone from app.yaml keeps what it has.
+  for (const id of takeIds(dir)) if (!scenarios.includes(id) && declared.has(id)) scenarios.push(id);
+  if (scenarios.length === 0) throw new UsageError("name at least one --scenario");
   const { captures, missing } = await loadCaptures(loaded.config, scenarios);
   if (missing.length > 0) return { ok: false, errors: [`no usable capture of: ${missing.join(", ")}. Record it with capture.ts`] };
 
@@ -66,13 +67,18 @@ async function newFilm(productionDir: string, name: string, scenarios: string[])
     await Bun.write(join(dir, "takes", `${id}.json`), `${JSON.stringify(take)}\n`);
     link(capture.file, join(media, take.file));
   }
+  const icon = join(media, "icon.png");
+  if (loaded.config.app.icon && !existsSync(icon)) link(loaded.config.app.icon, icon);
   const main = join(dir, "src", "main.rs");
-  const created = !existsSync(main) && !existsSync(join(dir, "Cargo.toml"));
+  const cargo = join(dir, "Cargo.toml");
+  const created = !existsSync(main);
+  if (!existsSync(cargo)) await Bun.write(cargo, filmCargo(dir, STAGE));
   if (created) {
     const starter = await Bun.file(join(STAGE, "starter.rs")).text();
     await Bun.write(main, starter.replaceAll("SCENARIO_ID", scenarios[0] ?? ""));
-    await Bun.write(join(dir, "Cargo.toml"), filmCargo(dir, STAGE));
-    await Bun.write(join(dir, ".gitignore"), "out/\n");
+    // The versions this skill was checked with, not whatever is newest today.
+    copyFileSync(join(STAGE, "Cargo.lock"), join(dir, "Cargo.lock"));
+    await Bun.write(join(dir, ".gitignore"), "out/\nmedia/*.mp4\nmedia/*.mov\n");
   }
   return { ok: true, film: dir, created, scenarios, next: created ? `Write the direction in ${main}` : "media/ and takes/ refreshed; src/ untouched" };
 }
@@ -110,14 +116,16 @@ function link(from: string, to: string): void {
 async function build(dir: string): Promise<{ binary: string } | { errors: string[] }> {
   if (!existsSync(join(dir, "Cargo.toml"))) throw new UsageError(`no film at ${dir}`);
   const cargo = join(dir, "Cargo.toml");
-  const name = /^name = "([^"]+)"/m.exec(await Bun.file(cargo).text())?.[1];
-  const expected = packageName(realpathSync(dir));
-  // Copied or moved films keep their old name: see packageName.
-  if (name !== expected) return { errors: [`this film was moved or copied: set name = "${expected}" in ${cargo}`] };
+  // A film that was moved or copied, or a skill installed somewhere else: point it here again.
+  const name = packageName(realpathSync(dir));
+  const written = await Bun.file(cargo).text();
+  const text = written.replace(/^name = .*$/m, `name = "${name}"`).replace(/^stage = .*$/m, stageDependency(realpathSync(dir), STAGE));
+  if (!text.includes(`name = "${name}"`) || !text.includes(stageDependency(realpathSync(dir), STAGE))) return { errors: [`${cargo} has no name or no stage dependency: delete it and run film.ts new again`] };
+  if (text !== written) await Bun.write(cargo, text);
   const stale = await staleTakes(dir);
   if (stale.length > 0) return { errors: [`the recording changed since the film read it: ${stale.join(", ")}. Run film.ts new again on this film to refresh its moments`] };
   const built = await run(["cargo", "build", "--release", "--message-format", "short", "--manifest-path", join(dir, "Cargo.toml")], { env: { CARGO_TARGET_DIR: TARGET }, timeoutMs: 900_000 });
-  if (built.error) return { errors: [`cargo did not start (${built.error}). Install Rust from https://rustup.rs`] };
+  if (built.error) return { errors: [`cargo did not start (${built.error}). Run doctor.ts: it says how to install Rust`] };
   if (built.code !== 0) {
     const errors = built.stderr.split("\n").filter((l) => /\berror\b/.test(l));
     return { errors: errors.length > 0 ? errors.slice(0, 20) : [built.timedOut ? "the build took over 15 minutes" : built.stderr.slice(-1500)] };

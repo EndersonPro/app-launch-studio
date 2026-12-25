@@ -114,9 +114,8 @@ export const APP_CONFIG_SPEC: Spec = {
         reset: commandSpec("Runs before each scenario to restore its initial state."),
         scenarios: {
           kind: "array",
-          minItems: 1,
           uniqueBy: "id",
-          description: "Scenario ids must be unique.",
+          description: "Scenario ids must be unique. Empty until the owner chooses the flows.",
           items: {
             kind: "object",
             required: ["id", "description", "benefit", "runner"],
@@ -498,6 +497,7 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
   const mode: DemoMode | undefined = rawMode
     ? { kind: rawMode.kind, ...(rawMode.build ? { build: command(rawMode.build, "$.demo.mode.build") } : {}), ...(rawMode.notes ? { notes: rawMode.notes } : {}) }
     : undefined;
+  if (scenarios.length === 0) warnings.push({ path: "$.demo.scenarios", message: "none yet: choose a flow with flow-candidates.ts, or write one" });
   if (!mode) warnings.push({ path: "$.demo.mode", message: "not set: say how the app is made repeatable (demo-build, emulators or seed), or two takes may differ" });
   if (mode?.build && !appPath) errors.push({ path: "$.demo.mode.build", message: "set demo.ios.appPath to the .app the build writes, so capture can install it" });
   if (mode?.kind === "emulators" && !raw.demo.ready) warnings.push({ path: "$.demo.ready", message: "demo.mode is emulators: add a ready check that exits 0 when they are up" });
@@ -531,9 +531,20 @@ function resolveConfig(raw: Raw, configPath: string): LoadResult {
       app: { name: raw.app.name, root, framework: raw.app.framework, ...(icon ? { icon } : {}) },
       product: { language: raw.product.language, productDoc, designDoc },
       demo,
-      capture: { codec: raw.capture.codec, recorder: raw.capture.recorder, agentDevice: [...raw.capture.agentDevice] },
+      capture: { codec: raw.capture.codec, recorder: raw.capture.recorder, agentDevice: ownSession(raw.capture.agentDevice) },
     },
   };
+}
+
+/** Name of the agent-device session a capture opens when app.yaml does not give one. */
+export const SESSION = "app-launch-{udid}";
+
+/**
+ * agent-device names a session after the folder it runs in, and a capture runs it from several:
+ * without a name, a step would not find the app the capture opened.
+ */
+function ownSession(command: string[]): string[] {
+  return command.some((p) => p === "--session" || p.startsWith("--session=")) ? [...command] : [...command, "--session", SESSION];
 }
 
 function refsIn(value: string): string[] {

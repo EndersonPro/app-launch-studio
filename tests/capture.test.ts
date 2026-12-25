@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { cacheKey, defaultsValue, sceneFileHashes, sceneKey } from "../skills/app-launch-studio/scripts/capture.ts";
+import { argumentFileHashes, buildIdentity, cacheKey, defaultsValue, sceneFileHashes, sceneKey } from "../skills/app-launch-studio/scripts/capture.ts";
 import { parseConfig } from "../skills/app-launch-studio/scripts/lib/config.ts";
 import { lockDevice, parseDevices, pickDevice, type SimDevice, visibilityFrom } from "../skills/app-launch-studio/scripts/lib/device.ts";
 import { activeWindow, parseProbe, parseShowinfoTimes } from "../skills/app-launch-studio/scripts/lib/media.ts";
@@ -26,14 +26,41 @@ describe("cacheKey", () => {
     return cacheKey({ scenario, config, build, device, importHash: "h" });
   };
 
-  test("command scenarios: changes with command, build, recorder and reset, not with env values", () => {
+  test("command scenarios: changes with command, build, recorder and reset, and with env values as written", () => {
     const a = key(yaml("run"));
     expect(key(yaml("run"))).toBe(a);
     expect(key(yaml("run2"))).not.toBe(a);
     expect(key(yaml("run"), "2.0+1:abc")).not.toBe(a);
-    expect(key(yaml("run", "Bearer ${X}"))).toBe(a);
+    expect(key(yaml("run", "Bearer ${X}"))).not.toBe(a);
     expect(key(`${yaml("run")}capture: { recorder: agent-device }\n`)).not.toBe(a);
     expect(key(yaml("run", "${X}", "  reset: { command: [r] }\n"))).not.toBe(a);
+  });
+
+  test("any file of the app counts, but its signature: debug builds keep the code outside the executable", async () => {
+    const app = join(mkdtempSync(join(tmpdir(), "als-build-")), "Demo.app");
+    const put = (path: string, text: string) => {
+      mkdirSync(join(app, path, ".."), { recursive: true });
+      writeFileSync(join(app, path), text);
+    };
+    put("Demo", "launcher");
+    put("main.jsbundle", "one");
+    put("_CodeSignature/CodeResources", "a");
+    const before = await buildIdentity(app);
+    put("_CodeSignature/CodeResources", "b");
+    expect(await buildIdentity(app)).toBe(before);
+    put("main.jsbundle", "two");
+    expect(await buildIdentity(app)).not.toBe(before);
+    expect(await buildIdentity(undefined)).toBe("no-build");
+  });
+
+  test("a script given as the command, and the flows a Maestro flow runs, are part of the capture", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "als-args-"));
+    writeFileSync(join(dir, "reset.sh"), "1");
+    writeFileSync(join(dir, "main.yaml"), "- runFlow: login.yaml\n- runFlow:\n    file: deep.yaml\n");
+    writeFileSync(join(dir, "login.yaml"), "- runFlow: main.yaml\n");
+    writeFileSync(join(dir, "deep.yaml"), "x");
+    const hashes = await argumentFileHashes({ command: ["./reset.sh", "main.yaml", "--flag"], cwd: dir, timeoutSeconds: 1, env: {} });
+    expect(Object.keys(hashes).sort()).toEqual(["./reset.sh", "deep.yaml", "login.yaml", "main.yaml"]);
   });
 
   test("simulator defaults: unset is a value, any other failure throws", () => {
@@ -83,11 +110,11 @@ describe("cacheKey", () => {
       { action: "wait" as const, selector: "x", timeoutMs, optional },
     ];
     const a = sceneKey({ steps: steps(1000, false, "/repo/.app-launch/flows/open.yaml"), cwd: "/repo", timeoutSeconds: 60, env: { B: "1", A: "2" } }, "/repo/.app-launch");
-    const b = sceneKey({ steps: steps(9000, true, "/repo/.app-launch/flows/open.yaml"), cwd: "/repo", timeoutSeconds: 120, env: { A: "x", B: "y" } }, "/repo/.app-launch");
+    const b = sceneKey({ steps: steps(9000, true, "/repo/.app-launch/flows/open.yaml"), cwd: "/repo", timeoutSeconds: 120, env: { A: "2", B: "1" } }, "/repo/.app-launch");
     expect(b).toEqual(a);
-    const moved = sceneKey({ steps: steps(1000, false, "/elsewhere/.app-launch/flows/open.yaml"), cwd: "/elsewhere", timeoutSeconds: 60, env: { A: "", B: "" } }, "/elsewhere/.app-launch");
+    const moved = sceneKey({ steps: steps(1000, false, "/elsewhere/.app-launch/flows/open.yaml"), cwd: "/elsewhere", timeoutSeconds: 60, env: { A: "2", B: "1" } }, "/elsewhere/.app-launch");
     expect(moved).toEqual(a);
-    expect(a).toEqual({ steps: [{ action: "maestro", flow: "flows/open.yaml" }, { action: "wait", selector: "x" }], cwd: "..", env: ["A", "B"] });
+    expect(a).toEqual({ steps: [{ action: "maestro", flow: "flows/open.yaml" }, { action: "wait", selector: "x" }], cwd: "..", env: { A: "2", B: "1" } });
   });
 
   test("a different simulator language or keyboard is a different capture", () => {
@@ -130,7 +157,11 @@ describe("devices and lock", () => {
     expect(pickDevice(devices, "iPhone 17 Pro").udid).toBe("B");
     expect(pickDevice(devices).udid).toBe("B");
     expect(() => pickDevice(devices, "iPhone 18")).toThrow('no simulator named or with UDID "iPhone 18"');
-    expect(() => pickDevice([])).toThrow("no simulator is booted");
+    expect(() => pickDevice([])).toThrow("there is no iPhone simulator");
+    // None running: the newest iPhone, not a Max or an iPad.
+    const off = (name: string, runtime: string) => ({ udid: name, name, state: "Shutdown", runtime: `com.apple.CoreSimulator.SimRuntime.${runtime}` });
+    const all = [off("iPhone 17 Pro", "iOS-26-0"), off("iPhone 18", "iOS-27-1"), off("iPhone 18 Pro Max", "iOS-27-1"), off("iPhone 18 Pro", "iOS-27-1"), off("iPad Pro 13-inch", "iOS-27-1")];
+    expect(pickDevice(all).name).toBe("iPhone 18 Pro");
   });
 
   test("an unreadable lock is held while fresh and replaced once old", () => {
@@ -151,6 +182,7 @@ describe("devices and lock", () => {
     expect(visibilityFrom(r(1, "Error (INVALID_ARGS): is requires a selector expression."))).toBeUndefined();
     expect(visibilityFrom(r(null, "", { error: "ENOENT" }))).toBeUndefined();
     expect(visibilityFrom(r(null, "", { timedOut: true }))).toBeUndefined();
+    expect(visibilityFrom({ code: 1, stdout: "", stderr: "Error (AMBIGUOUS_MATCH): Selector matched 2 distinct actionable elements", timedOut: false })).toBe(true);
   });
 
   test("the lock refuses a second live owner and replaces a stale one", async () => {
