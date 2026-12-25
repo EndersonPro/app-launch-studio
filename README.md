@@ -1,5 +1,10 @@
 # App Launch Studio
 
+![A 3D launch film made with this skill: the bill of a dinner lies on a table, a phone photographs it, the app splits it between six people, and the film closes on the app's icon](media/launch-video.webp)
+
+*The landscape film of [Clari: Dividir Gastos](https://apps.apple.com/app/id6826743525), made with this skill from a
+recording of the real app (in Spanish; the original has sound). The names and amounts are made up.*
+
 An [Agent Skill](https://docs.claude.com/en/docs/claude-code/skills) that turns a real mobile
 app into 3D launch videos, ads and App Store previews. It reads the app's repo to understand the product and its design
 system, helps the owner choose which flows to show, records them on the iOS Simulator, and
