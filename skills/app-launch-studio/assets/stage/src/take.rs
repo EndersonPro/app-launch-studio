@@ -145,6 +145,47 @@ impl Playback {
         }
     }
 
+    /// The recording's image on screen at film second `t`.
+    ///
+    /// To go back, or far ahead, the engine seeks to a keyframe, and in a recording with B-frames and
+    /// long still parts that can be one AFTER the moment: it takes the first picture from there, and
+    /// the film gets one frame of the end of the recording in the middle. Every picture says when it
+    /// is from, so a wrong one is read again: from a keyframe before it, and on without seeking.
+    fn image<'a>(
+        &self,
+        frame: &fframes::Frame,
+        ctx: &fframes::FFramesContext<'_, '_>,
+        t: f32,
+    ) -> Option<fframes::media::ImageData<'a>> {
+        use fframes::FFramesSyncedVideoFrame;
+        // Less than the time between two frames, and more than the hair `shown` takes off.
+        const SAME: f64 = 0.004;
+        // The engine reads on, without a seek, to moments up to 2 s ahead of the last one.
+        const STEP: f64 = 1.5;
+        let asked = self.take.shown(self.raw(t));
+        let read = |at: f64| frame.video_frame_at(ctx, &self.take.file, at, None);
+        let when = |at: f64| read(at).map(|found| f64::from(found.timestamp_seconds()));
+        let found = read(asked)?;
+        if (f64::from(found.timestamp_seconds()) - asked).abs() < SAME {
+            return Some(found.into_image());
+        }
+        let mut back = STEP;
+        while asked > back && when(asked - back).is_none_or(|got| got > asked + SAME) {
+            back *= 2.0;
+        }
+        let mut at = (asked - back).max(0.0);
+        when(at);
+        while asked - at > STEP {
+            at += STEP;
+            when(at);
+        }
+        let found = read(asked)?;
+        // A film with a wrong picture in it is worse than no film.
+        let got = f64::from(found.timestamp_seconds());
+        assert!((got - asked).abs() < SAME, "{}: asked for the picture at {asked:.3} s and got {got:.3} s (film {t:.2} s)", self.take.file);
+        Some(found.into_image())
+    }
+
     /// The picture of the recording at film second `t`.
     pub fn picture(
         &self,
@@ -152,9 +193,7 @@ impl Playback {
         ctx: &fframes::FFramesContext<'_, '_>,
         t: f32,
     ) -> Option<fframes::three_d::Texture> {
-        use fframes::FFramesSyncedVideoFrame;
-        let picture = frame.video_frame_at(ctx, &self.take.file, self.take.shown(self.raw(t)), None)?;
-        Some(fframes::three_d::Texture::from_image(&picture.into_image()))
+        Some(fframes::three_d::Texture::from_image(&self.image(frame, ctx, t)?))
     }
 
     /// The picture at film second `t`, flat: for a film that shows the recording itself
@@ -165,7 +204,6 @@ impl Playback {
         ctx: &fframes::FFramesContext<'a, '_>,
         t: f32,
     ) -> Option<fframes::media::ImageData<'a>> {
-        use fframes::FFramesSyncedVideoFrame;
-        Some(frame.video_frame_at(ctx, &self.take.file, self.take.shown(self.raw(t)), None)?.into_image())
+        self.image(frame, ctx, t)
     }
 }
